@@ -35,11 +35,17 @@ set(SRC_FILES src/apiset.cpp
     src/tinymt32.cpp
     src/print.cpp
     src/serial.cpp
+    src/crypto.cpp
     src/font.s)
 
 if(MSVC)
     enable_language(ASM_MASM)
     set(SRC_FILES ${SRC_FILES} src/quibble.asm)
+endif()
+
+if(NOT MSVC)
+    # key stretching and sector decryption are far too slow unoptimized
+    set_source_files_properties(src/crypto.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 endif()
 
 set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
