@@ -1621,7 +1621,7 @@ static EFI_STATUS load_drivers(EFI_BOOT_SERVICES* bs, EFI_REGISTRY_HIVE* hive, H
                 LIST_ENTRY* le2 = le->Flink;
                 driver* d = _CR(le, driver, list_entry);
 
-                if (!wcsicmp(s, d->group)) {
+                if (d->group && !wcsicmp(s, d->group)) {
                     RemoveEntryList(&d->list_entry);
                     InsertTailList(&list, &d->list_entry);
                 }
@@ -1759,7 +1759,7 @@ static EFI_STATUS load_drivers(EFI_BOOT_SERVICES* bs, EFI_REGISTRY_HIVE* hive, H
 
             bdle->LdrEntry = NULL;
 
-            if (core_drivers && !wcsicmp(d->group, L"Core")) {
+            if (core_drivers && d->group && !wcsicmp(d->group, L"Core")) {
                 InsertTailList(core_drivers, &bdle->Link);
             } else {
                 InsertTailList(boot_drivers, &bdle->Link);
@@ -3334,7 +3334,7 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
     uint32_t version_ms, version_ls;
     uint16_t version;
     uint16_t build, revision;
-    uintptr_t* loader_pages_spanned;
+    uintptr_t* loader_pages_spanned = NULL;
     unsigned int pathlen, pathwlen;
     wchar_t* pathw;
     KPCR* pcrva = NULL;
@@ -5143,7 +5143,7 @@ static void EFIAPI stack_changed(EFI_BOOT_SERVICES* bs, EFI_HANDLE image_handle)
         // replace slashes in options with spaces
         char* c = opt->options;
 
-        while (*c != 0) {
+        while (c && *c != 0) {
             if (*c == '/')
                 *c = ' ';
 
