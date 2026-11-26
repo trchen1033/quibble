@@ -20,6 +20,7 @@
 #include "quibble.h"
 #include "misc.h"
 #include "x86.h"
+#include "arm64.h"
 #include "print.h"
 
 #ifdef _X86_
@@ -28,9 +29,11 @@ HARDWARE_PTE* page_directory;
 HARDWARE_PTE_PAE* pdpt;
 #elif defined(__x86_64__)
 HARDWARE_PTE_PAE* pml4;
+#elif defined(__aarch64__)
+ARM64_PTE* ttbr_root; // shared by TTBR0_EL1 and TTBR1_EL1
 #endif
 
-#ifdef __x86_64__
+#ifdef _WIN64
 #define HAL_MEMORY 0xffffffffffc00000
 #endif
 
@@ -85,6 +88,145 @@ void* find_virtual_address(void* pa, LIST_ENTRY* mappings) {
 
     return NULL;
 }
+
+#ifdef __aarch64__
+/* Switch from the firmware's identity map to our tables. The loader's code is
+ * identity-mapped (see process_memory_map), so execution carries on regardless. */
+static void arm64_switch_page_tables() {
+    // mask debug, SError, IRQ and FIQ - the kernel unmasks them when it's ready
+    __asm__ __volatile__ ("msr daifset, #0xf" ::: "memory");
+
+    dsb_sy();
+
+    /* Same sequence as winload's BlpArchTransferToKernelState: turn off the MMU
+     * and caches, swap the tables and attributes, and turn it all back on with
+     * the values NT expects. Nothing in here touches memory, and the loader's
+     * code is identity-mapped in our tables. */
+    __asm__ __volatile__ (
+        "mrs x4, sctlr_el1\n\t"
+        "mov x5, #0x1005\n\t"             // M, C, I
+        "bic x4, x4, x5\n\t"
+        "msr sctlr_el1, x4\n\t"
+        "dsb sy\n\t"
+        "isb\n\t"
+        "msr mair_el1, %4\n\t"
+        "msr tcr_el1, %2\n\t"
+        "isb\n\t"
+        "msr ttbr1_el1, %1\n\t"
+        "isb\n\t"
+        "msr ttbr0_el1, %0\n\t"
+        "isb\n\t"
+        "tlbi vmalle1\n\t"
+        "dsb sy\n\t"
+        "isb\n\t"
+        "ic iallu\n\t"
+        "dsb sy\n\t"
+        "isb\n\t"
+        "msr sctlr_el1, %3\n\t"
+        "dsb sy\n\t"
+        "isb\n\t"
+        :
+        : "r" ((uintptr_t)ttbr_root), "r" ((uintptr_t)ttbr_root + 0x800), "r" (ARM64_NT_TCR),
+          "r" (ARM64_NT_SCTLR), "r" (ARM64_NT_MAIR)
+        : "x4", "x5", "memory"
+    );
+}
+
+/* Anything which the firmware describes as RAM gets mapped as normal cacheable
+ * memory, everything else (MMIO, the framebuffer, etc.) as device memory. */
+static unsigned int arm64_memory_attribute(uint64_t pa) {
+    if (!efi_memory_map)
+        return ARM64_ATTR_NORMAL;
+
+    for (auto desc = efi_memory_map;
+         (uint8_t*)desc < (uint8_t*)efi_memory_map + efi_map_size;
+         desc = (EFI_MEMORY_DESCRIPTOR*)((uint8_t*)desc + map_desc_size)) {
+        if (pa < desc->PhysicalStart || pa >= desc->PhysicalStart + (desc->NumberOfPages << EFI_PAGE_SHIFT))
+            continue;
+
+        switch (desc->Type) {
+            case EfiReservedMemoryType:
+            case EfiMemoryMappedIO:
+            case EfiMemoryMappedIOPortSpace:
+                return ARM64_ATTR_DEVICE;
+
+            default:
+                return desc->Attribute & EFI_MEMORY_WB ? ARM64_ATTR_NORMAL : ARM64_ATTR_DEVICE;
+        }
+    }
+
+    return ARM64_ATTR_DEVICE;
+}
+#endif
+
+#ifdef __aarch64__
+/* Return the level 3 entry for va, creating any missing tables on the way. */
+static EFI_STATUS arm64_get_pte(EFI_BOOT_SERVICES* bs, LIST_ENTRY* mappings, uintptr_t va, ARM64_PTE** ret) {
+    ARM64_PTE* table = ttbr_root;
+
+    // levels 0 to 2 are table descriptors, level 3 is the page itself
+    for (unsigned int level = 0; level < 3; level++) {
+        unsigned int index = (va >> (39 - (9 * level))) & 0x1ff;
+
+        if (!table[index].Valid) {
+            EFI_STATUS Status;
+            EFI_PHYSICAL_ADDRESS addr;
+
+            Status = bs->AllocatePages(AllocateAnyPages, EfiBootServicesData, 1, &addr);
+            if (EFI_ERROR(Status)) {
+                print_error("AllocatePages", Status);
+                return Status;
+            }
+
+            Status = add_mapping(bs, mappings, NULL, (void*)(uintptr_t)addr, 1, LoaderMemoryData);
+            if (EFI_ERROR(Status)) {
+                print_error("add_mapping", Status);
+                return Status;
+            }
+
+            memset((void*)(uintptr_t)addr, 0, EFI_PAGE_SIZE);
+
+            /* NT walks its page tables through the self-map, where table
+             * descriptors get used as page descriptors - so they need an access
+             * flag and memory attributes, like a page. The self-map shows each
+             * process's own tables, so in the kernel half these translations
+             * must also be non-global, or the TLB hands out stale page tables
+             * after an address space switch. This matches the "OS" PTEs which
+             * winload's BlpMmArm64KernelSetup converts everything to. */
+            table[index].Value = 0;
+            table[index].PageFrameNumber = addr >> EFI_PAGE_SHIFT;
+            table[index].AttrIndx = ARM64_ATTR_NORMAL;
+            table[index].SH = ARM64_SH_INNER;
+            table[index].AF = 1;
+            table[index].nG = va >= 0xffff800000000000 ? 1 : 0;
+            table[index].UXN = 1;
+            table[index].Table = 1;
+            table[index].Valid = 1;
+        }
+
+        table = (ARM64_PTE*)(uintptr_t)((uint64_t)table[index].PageFrameNumber << EFI_PAGE_SHIFT);
+    }
+
+    *ret = &table[(va >> 12) & 0x1ff];
+
+    return EFI_SUCCESS;
+}
+
+/* Like on amd64, the HAL maps pages in the last four megabytes of VA space,
+ * and expects the page tables for that to be there already. */
+static EFI_STATUS add_hal_mappings(EFI_BOOT_SERVICES* bs, LIST_ENTRY* mappings) {
+    for (uintptr_t va = HAL_MEMORY; va != 0; va += 0x200000) { // one page table per 2MB
+        EFI_STATUS Status;
+        ARM64_PTE* pte;
+
+        Status = arm64_get_pte(bs, mappings, va, &pte);
+        if (EFI_ERROR(Status))
+            return Status;
+    }
+
+    return EFI_SUCCESS;
+}
+#endif
 
 static EFI_STATUS map_memory(EFI_BOOT_SERVICES* bs, LIST_ENTRY* mappings, uintptr_t va, uintptr_t pa, unsigned int pages) {
     uintptr_t pfn = pa >> EFI_PAGE_SHIFT;
@@ -274,6 +416,30 @@ static EFI_STATUS map_memory(EFI_BOOT_SERVICES* bs, LIST_ENTRY* mappings, uintpt
         pt[index4].PageFrameNumber = pfn;
         pt[index4].Valid = 1;
         pt[index4].Write = 1;
+
+        va += EFI_PAGE_SIZE;
+        pfn++;
+        pages--;
+    } while (pages > 0);
+#elif defined(__aarch64__)
+    do {
+        EFI_STATUS Status;
+        ARM64_PTE* pte;
+
+        Status = arm64_get_pte(bs, mappings, va, &pte);
+        if (EFI_ERROR(Status))
+            return Status;
+
+        pte->Value = 0;
+        pte->PageFrameNumber = pfn;
+        pte->AttrIndx = arm64_memory_attribute(pfn << EFI_PAGE_SHIFT);
+        pte->SH = pte->AttrIndx == ARM64_ATTR_DEVICE ? 0 : ARM64_SH_INNER;
+        pte->AP = ARM64_AP_KERNEL_RW;
+        pte->AF = 1;
+        pte->UXN = 1;
+        pte->PXN = pte->AttrIndx == ARM64_ATTR_DEVICE ? 1 : 0;
+        pte->Table = 1;
+        pte->Valid = 1;
 
         va += EFI_PAGE_SIZE;
         pfn++;
@@ -910,6 +1076,19 @@ EFI_STATUS enable_paging(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, LIST_EN
         return Status;
     }
 
+#if defined(__aarch64__) && defined(DEBUG)
+    // keep the serial port usable for debug messages once our page tables are live
+    if (serial_mmio_address()) {
+        void* uart = (void*)(serial_mmio_address() & ~(uintptr_t)(EFI_PAGE_SIZE - 1));
+
+        Status = add_mapping(bs, mappings, uart, uart, 1, LoaderFirmwarePermanent);
+        if (EFI_ERROR(Status)) {
+            print_error("add_mapping", Status);
+            return Status;
+        }
+    }
+#endif
+
 #ifdef _X86_
     if (pae) {
         EFI_PHYSICAL_ADDRESS cr3addr;
@@ -968,6 +1147,22 @@ EFI_STATUS enable_paging(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, LIST_EN
         print_error("add_mapping", Status);
         return Status;
     }
+#elif defined(__aarch64__)
+    Status = bs->AllocatePages(AllocateAnyPages, EfiBootServicesData, 1, &addr);
+    if (EFI_ERROR(Status)) {
+        print_error("AllocatePages", Status);
+        return Status;
+    }
+
+    ttbr_root = (ARM64_PTE*)(uintptr_t)addr;
+
+    memset(ttbr_root, 0, EFI_PAGE_SIZE);
+
+    Status = add_mapping(bs, mappings, NULL, ttbr_root, 1, LoaderMemoryData);
+    if (EFI_ERROR(Status)) {
+        print_error("add_mapping", Status);
+        return Status;
+    }
 #endif
 
     num_entries = 0;
@@ -1022,6 +1217,22 @@ EFI_STATUS enable_paging(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, LIST_EN
     pml4[(SELFMAP & 0xff8000000000) >> 39].PageFrameNumber = (uintptr_t)pml4 / EFI_PAGE_SIZE;
     pml4[(SELFMAP & 0xff8000000000) >> 39].Valid = 1;
     pml4[(SELFMAP & 0xff8000000000) >> 39].Write = 1;
+#elif defined(__aarch64__)
+    {
+        ARM64_PTE& pte = ttbr_root[(SELFMAP & 0xff8000000000) >> 39];
+
+        // as winload leaves it - also used as a page descriptor through the self-map
+        pte.Value = 0;
+        pte.PageFrameNumber = (uintptr_t)ttbr_root >> EFI_PAGE_SHIFT;
+        pte.AttrIndx = ARM64_ATTR_NORMAL;
+        pte.SH = ARM64_SH_INNER;
+        pte.AF = 1;
+        pte.nG = 1;
+        pte.UXN = 1;
+        pte.PXN = 1;
+        pte.Table = 1;
+        pte.Valid = 1;
+    }
 #endif
 
     // do mappings
@@ -1054,6 +1265,7 @@ EFI_STATUS enable_paging(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, LIST_EN
         return Status;
     }
 
+#if defined(_X86_) || defined(__x86_64__)
     if (apic) {
         Status = map_memory(bs, mappings, APIC_BASE, (uintptr_t)apic, 1);
         if (EFI_ERROR(Status)) {
@@ -1061,6 +1273,7 @@ EFI_STATUS enable_paging(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, LIST_EN
             return Status;
         }
     }
+#endif
 
     if (ft_pool) {
         Status = map_memory(bs, mappings, (uintptr_t)ft_pool, (uintptr_t)ft_pool, FT_POOL_PAGES);
@@ -1141,7 +1354,7 @@ EFI_STATUS enable_paging(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, LIST_EN
             }
         }
     }
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
     Status = add_hal_mappings(bs, mappings);
     if (EFI_ERROR(Status)) {
         print_error("add_hal_mappings", Status);
@@ -1192,6 +1405,10 @@ EFI_STATUS enable_paging(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, LIST_EN
 
 #ifdef DEBUG
     print_string("Calling ExitBootServices" ELLIPSIS "\n");
+#endif
+
+#ifdef DEBUG
+    serial_exit_boot_services();
 #endif
 
     Status = bs->ExitBootServices(image_handle, key);
@@ -1245,12 +1462,87 @@ EFI_STATUS enable_paging(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, LIST_EN
 
     // set cr3
     __writecr3((uintptr_t)pml4);
+#elif defined(__aarch64__)
+    arm64_switch_page_tables();
 #endif
 
     systable = new_ST;
 
     return EFI_SUCCESS;
 }
+
+#ifdef __aarch64__
+typedef struct {
+    uint64_t BasePage;
+    uint64_t PageCount;
+    uint32_t CachingType; // MEMORY_CACHING_TYPE: 0 = MmNonCached, 1 = MmCached
+} memory_caching_requirement;
+
+static_assert(sizeof(memory_caching_requirement) == 0x18, "memory_caching_requirement has incorrect size.");
+
+/* The arm64 HAL looks up physical ranges in this list (built by winload's
+ * OslFwBuildMemoryCachingRequirementsList) to decide how to map them. Anything
+ * not in it gets mapped as device memory - which breaks e.g. the unaligned
+ * reads it does of the ACPI tables. */
+EFI_STATUS build_caching_requirements(EFI_BOOT_SERVICES* bs, LIST_ENTRY* mappings, void*& va,
+                                      void** list, uint32_t* count) {
+    EFI_STATUS Status;
+    EFI_PHYSICAL_ADDRESS addr;
+    unsigned int max_entries = efi_map_size / map_desc_size;
+    unsigned int pages = page_count(max_entries * sizeof(memory_caching_requirement));
+    memory_caching_requirement* reqs;
+    unsigned int n = 0;
+
+    Status = bs->AllocatePages(AllocateAnyPages, EfiLoaderData, pages, &addr);
+    if (EFI_ERROR(Status)) {
+        print_error("AllocatePages", Status);
+        return Status;
+    }
+
+    reqs = (memory_caching_requirement*)(uintptr_t)addr;
+
+    for (auto desc = efi_memory_map;
+         (uint8_t*)desc < (uint8_t*)efi_memory_map + efi_map_size;
+         desc = (EFI_MEMORY_DESCRIPTOR*)((uint8_t*)desc + map_desc_size)) {
+        uint32_t type;
+
+        switch (desc->Type) {
+            case EfiReservedMemoryType:
+            case EfiMemoryMappedIO:
+            case EfiMemoryMappedIOPortSpace:
+                type = 0;
+            break;
+
+            default:
+                type = desc->Attribute & EFI_MEMORY_WB ? 1 : 0;
+        }
+
+        if (n > 0 && reqs[n - 1].CachingType == type &&
+            reqs[n - 1].BasePage + reqs[n - 1].PageCount == desc->PhysicalStart >> EFI_PAGE_SHIFT) {
+            reqs[n - 1].PageCount += desc->NumberOfPages;
+            continue;
+        }
+
+        reqs[n].BasePage = desc->PhysicalStart >> EFI_PAGE_SHIFT;
+        reqs[n].PageCount = desc->NumberOfPages;
+        reqs[n].CachingType = type;
+        n++;
+    }
+
+    Status = add_mapping(bs, mappings, va, reqs, pages, LoaderMemoryData);
+    if (EFI_ERROR(Status)) {
+        print_error("add_mapping", Status);
+        return Status;
+    }
+
+    *list = va;
+    *count = n;
+
+    va = (uint8_t*)va + (pages * EFI_PAGE_SIZE);
+
+    return EFI_SUCCESS;
+}
+#endif
 
 void merge_mappings(LIST_ENTRY* mappings) {
     LIST_ENTRY* le = mappings->Flink;

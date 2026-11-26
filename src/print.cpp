@@ -463,6 +463,10 @@ void init_gop_console() {
 }
 
 void print_string(std::string_view s) {
+#ifdef DEBUG
+    serial_print(s);
+#endif
+
     if (face)
         draw_text_ft(s, console_pos, 0x000000, 0xffffff);
     else {
@@ -616,7 +620,24 @@ void FT_Done_Memory(FT_Memory memory) {
  * This is so we can bring in the upstream versions directly, rather than
  * having to patch the offending bits out. */
 
-#ifdef __x86_64__
+#ifdef __aarch64__
+
+/* Import slots, which are loaded as pointers - unlike on amd64, defining them
+ * as functions gives misaligned relocations. */
+static void dummy_longjmp(jmp_buf, int) {
+    abort();
+}
+
+static int dummy_setjmpex(jmp_buf, void*) {
+    return 0;
+}
+
+extern "C" {
+void* __imp_longjmp = (void*)dummy_longjmp;
+void* __imp__setjmpex = (void*)dummy_setjmpex;
+}
+
+#elif defined(_WIN64)
 
 extern "C"
 void __imp_longjmp(jmp_buf, int) {
@@ -671,6 +692,27 @@ extern "C"
 int __mingw_vsnprintf(char*, size_t, const char*, va_list) {
     abort();
 }
+
+extern "C"
+int __mingw_snprintf(char*, size_t, const char*, ...) {
+    abort();
+}
+
+extern "C"
+int sprintf(char*, const char*, ...) {
+    abort();
+}
+
+#ifdef _LIBCPP_VERSION
+// referenced by libc++'s assertions
+#include <__verbose_abort>
+
+_LIBCPP_BEGIN_NAMESPACE_STD
+void __libcpp_verbose_abort(const char*, ...) _NOEXCEPT {
+    abort();
+}
+_LIBCPP_END_NAMESPACE_STD
+#endif
 
 extern "C"
 void* hb_malloc_impl2(size_t size) {

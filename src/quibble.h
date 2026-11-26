@@ -31,7 +31,12 @@
 #define ELLIPSIS "\xe2\x80\xa6"
 
 // FIXME - only in debug mode
-#ifndef _MSC_VER
+#if !defined(_MSC_VER) && defined(__aarch64__)
+#define halt() { \
+    unsigned int __volatile wait = 1; \
+    while (wait) { __asm __volatile("yield"); } \
+}
+#elif !defined(_MSC_VER)
 #define halt() { \
     unsigned int __volatile wait = 1; \
     while (wait) { __asm __volatile("pause"); } \
@@ -124,6 +129,10 @@ EFI_STATUS enable_paging(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, LIST_EN
 EFI_STATUS process_memory_map(EFI_BOOT_SERVICES* bs, void** va, LIST_ENTRY* mappings);
 EFI_STATUS map_efi_runtime(EFI_BOOT_SERVICES* bs, LIST_ENTRY* mappings, void*& va, uint16_t version);
 void merge_mappings(LIST_ENTRY* mappings);
+#ifdef __aarch64__
+EFI_STATUS build_caching_requirements(EFI_BOOT_SERVICES* bs, LIST_ENTRY* mappings, void*& va,
+                                      void** list, uint32_t* count);
+#endif
 
 // hw.c
 extern LIST_ENTRY block_devices;

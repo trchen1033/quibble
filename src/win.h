@@ -70,6 +70,11 @@
 #define APIC_BASE               0xfffffffffffe0000
 #define KI_USER_SHARED_DATA     0xfffff78000000000
 #define PCR_PAGES               0xc // 0xb080 bytes as of 2004
+#elif defined(__aarch64__)
+// winload puts the self-map in PXE 0x1ed, the same as on amd64
+#define SELFMAP                 0xfffff68000000000
+#define KI_USER_SHARED_DATA     0xfffff78000000000
+#define PCR_PAGES               0xa // sizeof(KPCR) is 0x9100 as of 21H2
 #endif
 
 #define _WIN32_WINNT_NT4                    0x0400
@@ -231,7 +236,7 @@ typedef struct {
 typedef struct {
     LIST_ENTRY ListEntry;
     uint32_t Signature;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding;
 #endif
     char* ArcName;
@@ -315,7 +320,7 @@ typedef struct {
     PROFILE_PARAMETER_BLOCK Profile;
     uint32_t MajorVersion;
     uint32_t MinorVersion;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding1;
 #endif
     void* EmInfFileImage;
@@ -327,14 +332,14 @@ typedef struct {
     void* DrvDBImage;
     uintptr_t DrvDBSize;
     NETWORK_LOADER_BLOCK* NetworkLoaderBlock;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint8_t* HalpIRQLToTPR;
     uint8_t* HalpVectorToIRQL;
 #endif
     LIST_ENTRY FirmwareDescriptorListHead;
     void* AcpiTable;
     uint32_t AcpiTableSize;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding2;
 #endif
 } LOADER_PARAMETER_EXTENSION_WS03;
@@ -359,7 +364,7 @@ static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WS03, NetworkLoaderBlock) == 0
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WS03, FirmwareDescriptorListHead) == 0x48, "LOADER_PARAMETER_EXTENSION_WS03 FirmwareDescriptorListHead");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WS03, AcpiTable) == 0x50, "LOADER_PARAMETER_EXTENSION_WS03 AcpiTable");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WS03, AcpiTableSize) == 0x54, "LOADER_PARAMETER_EXTENSION_WS03 AcpiTableSize");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(LOADER_PARAMETER_EXTENSION_WS03) == 0x88, "LOADER_PARAMETER_EXTENSION_WS03 has incorrect size.");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WS03, Size) == 0x0, "LOADER_PARAMETER_EXTENSION_WS03 Size");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WS03, Profile) == 0x4, "LOADER_PARAMETER_EXTENSION_WS03 Profile");
@@ -391,7 +396,7 @@ typedef struct {
     PROFILE_PARAMETER_BLOCK Profile;
     uint32_t MajorVersion;
     uint32_t MinorVersion;
-#if defined(__x86_64__)
+#if defined(_WIN64)
     uint32_t padding;
 #endif
     void* EmInfFileImage;
@@ -403,7 +408,7 @@ typedef struct {
     void* DrvDBImage;
     uintptr_t DrvDBSize;
     NETWORK_LOADER_BLOCK* NetworkLoaderBlock;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint8_t* HalpIRQLToTPR;
     uint8_t* HalpVectorToIRQL;
 #endif
@@ -445,7 +450,7 @@ static_assert(offsetof(LOADER_PARAMETER_EXTENSION_VISTA, LoaderPerformanceData) 
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_VISTA, BootApplicationPersistentData) == 0x60, "LOADER_PARAMETER_EXTENSION_VISTA BootApplicationPersistentData");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_VISTA, WmdTestResult) == 0x68, "LOADER_PARAMETER_EXTENSION_VISTA WmdTestResult");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_VISTA, BootIdentifier) == 0x6c, "LOADER_PARAMETER_EXTENSION_VISTA BootIdentifier");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(LOADER_PARAMETER_EXTENSION_VISTA) == 0xb8, "LOADER_PARAMETER_EXTENSION_VISTA has incorrect size.");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_VISTA, Size) == 0x0, "LOADER_PARAMETER_EXTENSION_VISTA Size");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_VISTA, Profile) == 0x4, "LOADER_PARAMETER_EXTENSION_VISTA Profile");
@@ -476,7 +481,7 @@ typedef struct {
     PROFILE_PARAMETER_BLOCK Profile;
     uint32_t MajorVersion;
     uint32_t MinorVersion;
-#if defined(__x86_64__)
+#if defined(_WIN64)
     uint32_t padding;
 #endif
     void* EmInfFileImage;
@@ -488,7 +493,7 @@ typedef struct {
     void* DrvDBImage;
     uintptr_t DrvDBSize;
     NETWORK_LOADER_BLOCK* NetworkLoaderBlock;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint8_t* HalpIRQLToTPR;
     uint8_t* HalpVectorToIRQL;
 #endif
@@ -534,7 +539,7 @@ static_assert(offsetof(LOADER_PARAMETER_EXTENSION_VISTA_SP2, WmdTestResult) == 0
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_VISTA_SP2, BootIdentifier) == 0x6c, "LOADER_PARAMETER_EXTENSION_VISTA_SP2 BootIdentifier");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_VISTA_SP2, ResumePages) == 0x7c, "LOADER_PARAMETER_EXTENSION_VISTA_SP2 ResumePages");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_VISTA_SP2, DumpHeader) == 0x80, "LOADER_PARAMETER_EXTENSION_VISTA_SP2 DumpHeader");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(LOADER_PARAMETER_EXTENSION_VISTA_SP2) == 0xc8, "LOADER_PARAMETER_EXTENSION_VISTA_SP2 has incorrect size.");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_VISTA_SP2, Size) == 0x0, "LOADER_PARAMETER_EXTENSION_VISTA_SP2 Size");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_VISTA_SP2, Profile) == 0x4, "LOADER_PARAMETER_EXTENSION_VISTA_SP2 Profile");
@@ -584,7 +589,7 @@ typedef struct {
 typedef struct {
     uint32_t Size;
     PROFILE_PARAMETER_BLOCK Profile;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding1;
 #endif
     void* EmInfFileImage;
@@ -596,7 +601,7 @@ typedef struct {
     void* DrvDBImage;
     uintptr_t DrvDBSize;
     NETWORK_LOADER_BLOCK* NetworkLoaderBlock;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint8_t* HalpIRQLToTPR;
     uint8_t* HalpVectorToIRQL;
 #endif
@@ -655,7 +660,7 @@ static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN7, MemoryCachingRequirement
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN7, MemoryCachingRequirements) == 0x94, "LOADER_PARAMETER_EXTENSION_WIN7 MemoryCachingRequirements");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN7, TpmBootEntropyResult) == 0x98, "LOADER_PARAMETER_EXTENSION_WIN7 TpmBootEntropyResult");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN7, ProcessorCounterFrequency) == 0xe0, "LOADER_PARAMETER_EXTENSION_WIN7 ProcessorCounterFrequency");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(LOADER_PARAMETER_EXTENSION_WIN7) == 0x148, "LOADER_PARAMETER_EXTENSION_WIN7 has incorrect size.");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN7, Size) == 0x0, "LOADER_PARAMETER_EXTENSION_WIN7 Size");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN7, Profile) == 0x4, "LOADER_PARAMETER_EXTENSION_WIN7 Profile");
@@ -748,7 +753,7 @@ typedef struct {
 typedef struct {
     uint32_t Size;
     PROFILE_PARAMETER_BLOCK Profile;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding1;
 #endif
     void* EmInfFileImage;
@@ -759,7 +764,7 @@ typedef struct {
     void* DrvDBImage;
     uintptr_t DrvDBSize;
     NETWORK_LOADER_BLOCK* NetworkLoaderBlock;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint8_t* HalpIRQLToTPR;
     uint8_t* HalpVectorToIRQL;
 #endif
@@ -783,7 +788,7 @@ typedef struct {
     LIST_ENTRY AttachedHives;
     uintptr_t MemoryCachingRequirementsCount;
     void* MemoryCachingRequirements;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint32_t padding2;
 #endif
     BOOT_ENTROPY_LDR_RESULT_WIN8 BootEntropyResult;
@@ -804,7 +809,7 @@ typedef struct {
     };
     void* WfsFPData;
     uint32_t WfsFPDataSize;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint8_t unknown[0x60];
     uint32_t padding3;
 #else
@@ -858,7 +863,7 @@ static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN8, WfsFPDataSize) == 0x824,
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN8, AcpiBiosVersion) == 0x858, "LOADER_PARAMETER_EXTENSION_WIN8 AcpiBiosVersion");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN8, SmbiosVersion) == 0x860, "LOADER_PARAMETER_EXTENSION_WIN8 SmbiosVersion");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN8, EfiVersion) == 0x868, "LOADER_PARAMETER_EXTENSION_WIN8 EfiVersion");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(LOADER_PARAMETER_EXTENSION_WIN8) == 0x920, "LOADER_PARAMETER_EXTENSION_WIN8 has incorrect size.");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN8, Size) == 0x0, "LOADER_PARAMETER_EXTENSION_WIN8 Size");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN8, Profile) == 0x4, "LOADER_PARAMETER_EXTENSION_WIN8 Profile");
@@ -980,7 +985,7 @@ typedef struct {
 } DEBUG_DEVICE_DESCRIPTOR;
 
 // FIXME - also check sizes on x86
-#ifdef __x86_64__
+#ifdef _WIN64
 static_assert(sizeof(DEBUG_DEVICE_ADDRESS) == 0x18, "DEBUG_DEVICE_ADDRESS has incorrect size.");
 static_assert(sizeof(DEBUG_MEMORY_REQUIREMENTS) == 0x20, "DEBUG_MEMORY_REQUIREMENTS has incorrect size.");
 static_assert(sizeof(DEBUG_TRANSPORT_DATA) == 0x8, "DEBUG_TRANSPORT_DATA has incorrect size.");
@@ -1006,7 +1011,7 @@ typedef struct {
 typedef struct {
     uint32_t Size;
     PROFILE_PARAMETER_BLOCK Profile;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding1;
 #endif
     void* EmInfFileImage;
@@ -1017,7 +1022,7 @@ typedef struct {
     void* DrvDBImage;
     uintptr_t DrvDBSize;
     NETWORK_LOADER_BLOCK* NetworkLoaderBlock;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint8_t* HalpIRQLToTPR;
     uint8_t* HalpVectorToIRQL;
 #endif
@@ -1041,7 +1046,7 @@ typedef struct {
     LIST_ENTRY AttachedHives;
     uintptr_t MemoryCachingRequirementsCount;
     void* MemoryCachingRequirements;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint32_t padding2;
 #endif
     BOOT_ENTROPY_LDR_RESULT_WIN81 BootEntropyResult;
@@ -1062,13 +1067,13 @@ typedef struct {
     };
     void* WfsFPData;
     uint32_t WfsFPDataSize;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding3;
 #endif
     LOADER_BUGCHECK_PARAMETERS BugcheckParameters;
     void* ApiSetSchema;
     uint32_t ApiSetSchemaSize;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding4;
 #endif
     LIST_ENTRY ApiSetSchemaExtensions;
@@ -1130,7 +1135,7 @@ static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN81, SmbiosVersion) == 0x8bc
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN81, EfiVersion) == 0x8c4, "LOADER_PARAMETER_EXTENSION_WIN81 EfiVersion");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN81, KdDebugDevice) == 0x8cc, "LOADER_PARAMETER_EXTENSION_WIN81 KdDebugDevice");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN81, OfflineCrashdumpConfigurationTable) == 0x8d0, "LOADER_PARAMETER_EXTENSION_WIN81 OfflineCrashdumpConfigurationTable");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(LOADER_PARAMETER_EXTENSION_WIN81) == 0x998, "LOADER_PARAMETER_EXTENSION_WIN81 has incorrect size.");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN81, Size) == 0x0, "LOADER_PARAMETER_EXTENSION_WIN81 Size");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN81, Profile) == 0x4, "LOADER_PARAMETER_EXTENSION_WIN81 Profile");
@@ -1199,7 +1204,7 @@ typedef struct {
 typedef struct {
     uint32_t Size;
     PROFILE_PARAMETER_BLOCK Profile;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding1;
 #endif
     void* EmInfFileImage;
@@ -1210,7 +1215,7 @@ typedef struct {
     void* DrvDBImage;
     uintptr_t DrvDBSize;
     NETWORK_LOADER_BLOCK* NetworkLoaderBlock;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint8_t* HalpIRQLToTPR;
     uint8_t* HalpVectorToIRQL;
 #endif
@@ -1234,7 +1239,7 @@ typedef struct {
     LIST_ENTRY AttachedHives;
     uintptr_t MemoryCachingRequirementsCount;
     void* MemoryCachingRequirements;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint32_t padding2;
 #endif
     BOOT_ENTROPY_LDR_RESULT_WIN81 BootEntropyResult;
@@ -1255,13 +1260,13 @@ typedef struct {
     };
     void* WfsFPData;
     uint32_t WfsFPDataSize;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding3;
 #endif
     LOADER_BUGCHECK_PARAMETERS BugcheckParameters;
     void* ApiSetSchema;
     uint32_t ApiSetSchemaSize;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding4;
 #endif
     LIST_ENTRY ApiSetSchemaExtensions;
@@ -1273,17 +1278,17 @@ typedef struct {
     uint32_t padding5;
     UNICODE_STRING ManufacturingProfile;
     void* BbtBuffer;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint32_t padding6;
 #endif
     uint64_t XsaveAllowedFeatures;
     uint32_t XsaveFlags;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding7;
 #endif
     void* BootOptions;
     uint32_t BootId;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding8;
 #endif
     LOADER_PARAMETER_CI_EXTENSION* CodeIntegrityData;
@@ -1349,7 +1354,7 @@ static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10, BootId) == 0x910, "LOAD
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10, CodeIntegrityData) == 0x914, "LOADER_PARAMETER_EXTENSION_WIN10 CodeIntegrityData");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10, CodeIntegrityDataSize) == 0x918, "LOADER_PARAMETER_EXTENSION_WIN10 CodeIntegrityDataSize");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10, SystemHiveRecoveryInfo) == 0x91c, "LOADER_PARAMETER_EXTENSION_WIN10 SystemHiveRecoveryInfo");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(LOADER_PARAMETER_EXTENSION_WIN10) == 0x9f0, "LOADER_PARAMETER_EXTENSION_WIN10 has incorrect size.");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10, Size) == 0x0, "LOADER_PARAMETER_EXTENSION_WIN10 Size");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10, Profile) == 0x4, "LOADER_PARAMETER_EXTENSION_WIN10 Profile");
@@ -1412,7 +1417,7 @@ static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10, SystemHiveRecoveryInfo)
 typedef struct {
     uint32_t Size;
     PROFILE_PARAMETER_BLOCK Profile;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding1;
 #endif
     void* EmInfFileImage;
@@ -1423,7 +1428,7 @@ typedef struct {
     void* DrvDBImage;
     uintptr_t DrvDBSize;
     NETWORK_LOADER_BLOCK* NetworkLoaderBlock;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint8_t* HalpIRQLToTPR;
     uint8_t* HalpVectorToIRQL;
 #endif
@@ -1447,7 +1452,7 @@ typedef struct {
     LIST_ENTRY AttachedHives;
     uintptr_t MemoryCachingRequirementsCount;
     void* MemoryCachingRequirements;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint32_t padding2;
 #endif
     BOOT_ENTROPY_LDR_RESULT_WIN81 BootEntropyResult;
@@ -1468,13 +1473,13 @@ typedef struct {
     };
     void* WfsFPData;
     uint32_t WfsFPDataSize;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding3;
 #endif
     LOADER_BUGCHECK_PARAMETERS BugcheckParameters;
     void* ApiSetSchema;
     uint32_t ApiSetSchemaSize;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding4;
 #endif
     LIST_ENTRY ApiSetSchemaExtensions;
@@ -1486,12 +1491,12 @@ typedef struct {
     uint32_t padding5;
     UNICODE_STRING ManufacturingProfile;
     void* BbtBuffer;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint32_t padding6;
 #endif
     uint64_t XsaveAllowedFeatures;
     uint32_t XsaveFlags;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding7;
 #endif
     void* BootOptions;
@@ -1503,11 +1508,11 @@ typedef struct {
     uint32_t CodeIntegrityDataSize;
     LOADER_HIVE_RECOVERY_INFO SystemHiveRecoveryInfo;
     uint32_t SoftRestartCount;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding8;
 #endif
     int64_t SoftRestartTime;
-#ifdef __x86_64__
+#ifdef _WIN64
     void* HypercallCodeVa;
     void* HalVirtualAddress;
     uint64_t HalNumberOfBytes;
@@ -1581,7 +1586,7 @@ static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1607, SoftRestartCount) 
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1607, SoftRestartTime) == 0x940, "LOADER_PARAMETER_EXTENSION_WIN10_1607 SoftRestartTime");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1607, MajorRelease) == 0x948, "LOADER_PARAMETER_EXTENSION_WIN10_1607 MajorRelease");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1607, Reserved1) == 0x94c, "LOADER_PARAMETER_EXTENSION_WIN10_1607 Reserved1");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(LOADER_PARAMETER_EXTENSION_WIN10_1607) == 0xa28, "LOADER_PARAMETER_EXTENSION_WIN10_1607 has incorrect size.");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1607, Size) == 0x0, "LOADER_PARAMETER_EXTENSION_WIN10_1607 Size");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1607, Profile) == 0x4, "LOADER_PARAMETER_EXTENSION_WIN10_1607 Profile");
@@ -1671,7 +1676,7 @@ typedef struct {
 typedef struct {
     uint32_t Size;
     PROFILE_PARAMETER_BLOCK Profile;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding1;
 #endif
     void* EmInfFileImage;
@@ -1682,7 +1687,7 @@ typedef struct {
     void* DrvDBImage;
     uintptr_t DrvDBSize;
     NETWORK_LOADER_BLOCK* NetworkLoaderBlock;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint8_t* HalpIRQLToTPR;
     uint8_t* HalpVectorToIRQL;
 #endif
@@ -1706,7 +1711,7 @@ typedef struct {
     LIST_ENTRY AttachedHives;
     uintptr_t MemoryCachingRequirementsCount;
     void* MemoryCachingRequirements;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint32_t padding2;
 #endif
     BOOT_ENTROPY_LDR_RESULT_WIN1703 BootEntropyResult;
@@ -1727,13 +1732,13 @@ typedef struct {
     };
     void* WfsFPData;
     uint32_t WfsFPDataSize;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding3;
 #endif
     LOADER_BUGCHECK_PARAMETERS BugcheckParameters;
     void* ApiSetSchema;
     uint32_t ApiSetSchemaSize;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding4;
 #endif
     LIST_ENTRY ApiSetSchemaExtensions;
@@ -1745,12 +1750,12 @@ typedef struct {
     uint32_t padding5;
     UNICODE_STRING ManufacturingProfile;
     void* BbtBuffer;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint32_t padding6;
 #endif
     uint64_t XsaveAllowedFeatures;
     uint32_t XsaveFlags;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding7;
 #endif
     void* BootOptions;
@@ -1762,11 +1767,11 @@ typedef struct {
     uint32_t CodeIntegrityDataSize;
     LOADER_HIVE_RECOVERY_INFO SystemHiveRecoveryInfo;
     uint32_t SoftRestartCount;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding8;
 #endif
     int64_t SoftRestartTime;
-#ifdef __x86_64__
+#ifdef _WIN64
     void* HypercallCodeVa;
     void* HalVirtualAddress;
     uint64_t HalNumberOfBytes;
@@ -1849,7 +1854,7 @@ static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1703, NtBuildLab) == 0x9
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1703, NtBuildLabEx) == 0xa50, "LOADER_PARAMETER_EXTENSION_WIN10_1703 NtBuildLabEx");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1703, ResetReason) == 0xb30, "LOADER_PARAMETER_EXTENSION_WIN10_1703 ResetReason");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1703, MaxPciBusNumber) == 0xb60, "LOADER_PARAMETER_EXTENSION_WIN10_1703 MaxPciBusNumber");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(LOADER_PARAMETER_EXTENSION_WIN10_1703) == 0xc40, "LOADER_PARAMETER_EXTENSION_WIN10_1703 has incorrect size.");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1703, Size) == 0x0, "LOADER_PARAMETER_EXTENSION_WIN10_1703 Size");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1703, Profile) == 0x4, "LOADER_PARAMETER_EXTENSION_WIN10_1703 Profile");
@@ -1964,7 +1969,7 @@ typedef struct {
 typedef struct {
     uint32_t Size;
     PROFILE_PARAMETER_BLOCK Profile;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding1;
 #endif
     void* EmInfFileImage;
@@ -1975,7 +1980,7 @@ typedef struct {
     void* DrvDBImage;
     uintptr_t DrvDBSize;
     NETWORK_LOADER_BLOCK* NetworkLoaderBlock;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint8_t* HalpIRQLToTPR;
     uint8_t* HalpVectorToIRQL;
 #endif
@@ -2017,13 +2022,13 @@ typedef struct {
     };
     void* WfsFPData;
     uint32_t WfsFPDataSize;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding3;
 #endif
     LOADER_BUGCHECK_PARAMETERS BugcheckParameters;
     void* ApiSetSchema;
     uint32_t ApiSetSchemaSize;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding4;
 #endif
     LIST_ENTRY ApiSetSchemaExtensions;
@@ -2035,12 +2040,12 @@ typedef struct {
     uint32_t padding5;
     UNICODE_STRING ManufacturingProfile;
     void* BbtBuffer;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint32_t padding6;
 #endif
     uint64_t XsaveAllowedFeatures;
     uint32_t XsaveFlags;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding7;
 #endif
     void* BootOptions;
@@ -2052,11 +2057,11 @@ typedef struct {
     uint32_t CodeIntegrityDataSize;
     LOADER_HIVE_RECOVERY_INFO SystemHiveRecoveryInfo;
     uint32_t SoftRestartCount;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding8;
 #endif
     int64_t SoftRestartTime;
-#ifdef __x86_64__
+#ifdef _WIN64
     void* HypercallCodeVa;
     void* HalVirtualAddress;
     uint64_t HalNumberOfBytes;
@@ -2066,7 +2071,7 @@ typedef struct {
     uint32_t Reserved1;
     char NtBuildLab[0xe0];
     char NtBuildLabEx[0xe0];
-#ifndef __x86_64__
+#ifndef _WIN64
     uint32_t padding9;
 #endif
     LOADER_RESET_REASON ResetReason;
@@ -2147,7 +2152,7 @@ static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1809, NtBuildLabEx) == 0
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1809, ResetReason) == 0xc50, "LOADER_PARAMETER_EXTENSION_WIN10_1809 ResetReason");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1809, MaxPciBusNumber) == 0xc80, "LOADER_PARAMETER_EXTENSION_WIN10_1809 MaxPciBusNumber");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1809, FeatureSettings) == 0xc84, "LOADER_PARAMETER_EXTENSION_WIN10_1809 FeatureSettings");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(LOADER_PARAMETER_EXTENSION_WIN10_1809) == 0xd60, "LOADER_PARAMETER_EXTENSION_WIN10_1809 has incorrect size.");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1809, Size) == 0x0, "LOADER_PARAMETER_EXTENSION_WIN10_1809 Size");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1809, Profile) == 0x4, "LOADER_PARAMETER_EXTENSION_WIN10_1809 Profile");
@@ -2243,7 +2248,7 @@ typedef struct {
 typedef struct {
     uint32_t Size;
     PROFILE_PARAMETER_BLOCK Profile;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding1;
 #endif
     void* EmInfFileImage;
@@ -2254,7 +2259,7 @@ typedef struct {
     void* DrvDBImage;
     uintptr_t DrvDBSize;
     NETWORK_LOADER_BLOCK* NetworkLoaderBlock;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint8_t* HalpIRQLToTPR;
     uint8_t* HalpVectorToIRQL;
 #endif
@@ -2308,12 +2313,12 @@ typedef struct {
     uint32_t padding3;
     UNICODE_STRING ManufacturingProfile;
     void* BbtBuffer;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint32_t padding4;
 #endif
     uint64_t XsaveAllowedFeatures;
     uint32_t XsaveFlags;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding5;
 #endif
     void* BootOptions;
@@ -2325,11 +2330,11 @@ typedef struct {
     uint32_t CodeIntegrityDataSize;
     LOADER_HIVE_RECOVERY_INFO SystemHiveRecoveryInfo;
     uint32_t SoftRestartCount;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding6;
 #endif
     int64_t SoftRestartTime;
-#ifdef __x86_64__
+#ifdef _WIN64
     void* HypercallCodeVa;
     void* HalVirtualAddress;
     uint64_t HalNumberOfBytes;
@@ -2339,7 +2344,7 @@ typedef struct {
     uint32_t Reserved1;
     char NtBuildLab[0xe0];
     char NtBuildLabEx[0xe0];
-#ifndef __x86_64__
+#ifndef _WIN64
     uint32_t padding7;
 #endif
     LOADER_RESET_REASON ResetReason;
@@ -2347,7 +2352,7 @@ typedef struct {
     uint32_t FeatureSettings;
     uint32_t HotPatchReserveSize;
     uint32_t RetpolineReserveSize;
-#ifdef __x86_64__
+#ifdef _WIN64
     struct {
         void* CodeBase;
         uint32_t CodeSize;
@@ -2430,7 +2435,7 @@ static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1903, FeatureSettings) =
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1903, HotPatchReserveSize) == 0xca0, "LOADER_PARAMETER_EXTENSION_WIN10_1903 HotPatchReserveSize");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1903, RetpolineReserveSize) == 0xca4, "LOADER_PARAMETER_EXTENSION_WIN10_1903 RetpolineReserveSize");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1903, VsmPerformanceData) == 0xca8, "LOADER_PARAMETER_EXTENSION_WIN10_1903 VsmPerformanceData");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(LOADER_PARAMETER_EXTENSION_WIN10_1903) == 0xdd0, "LOADER_PARAMETER_EXTENSION_WIN10_1903 has incorrect size.");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1903, Size) == 0x0, "LOADER_PARAMETER_EXTENSION_WIN10_1903 Size");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1903, Profile) == 0x4, "LOADER_PARAMETER_EXTENSION_WIN10_1903 Profile");
@@ -2510,7 +2515,7 @@ static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_1903, VsmPerformanceData
 
 typedef struct {
     uint32_t ProximityId;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding;
 #endif
     uint64_t BasePage;
@@ -2520,7 +2525,7 @@ typedef struct {
 typedef struct {
     uint32_t Size;
     PROFILE_PARAMETER_BLOCK Profile;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding1;
 #endif
     void* EmInfFileImage;
@@ -2532,11 +2537,11 @@ typedef struct {
     uintptr_t DrvDBSize;
     void* DrvDBPatchImage;
     uint32_t DrvDBPatchSize;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding2;
 #endif
     NETWORK_LOADER_BLOCK* NetworkLoaderBlock;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint8_t* HalpIRQLToTPR;
     uint8_t* HalpVectorToIRQL;
 #endif
@@ -2590,12 +2595,12 @@ typedef struct {
     uint32_t padding3;
     UNICODE_STRING ManufacturingProfile;
     void* BbtBuffer;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint32_t padding4;
 #endif
     uint64_t XsaveAllowedFeatures;
     uint32_t XsaveFlags;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding5;
 #endif
     void* BootOptions;
@@ -2607,11 +2612,11 @@ typedef struct {
     uint32_t CodeIntegrityDataSize;
     LOADER_HIVE_RECOVERY_INFO SystemHiveRecoveryInfo;
     uint32_t SoftRestartCount;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding6;
 #endif
     int64_t SoftRestartTime;
-#ifdef __x86_64__
+#ifdef _WIN64
     void* HypercallCodeVa;
     void* HalVirtualAddress;
     uint64_t HalNumberOfBytes;
@@ -2621,7 +2626,7 @@ typedef struct {
     uint32_t Reserved1;
     char NtBuildLab[0xe0];
     char NtBuildLabEx[0xe0];
-#ifndef __x86_64__
+#ifndef _WIN64
     uint32_t padding7;
 #endif
     LOADER_RESET_REASON ResetReason;
@@ -2629,7 +2634,7 @@ typedef struct {
     uint32_t FeatureSettings;
     uint32_t HotPatchReserveSize;
     uint32_t RetpolineReserveSize;
-#ifdef __x86_64__
+#ifdef _WIN64
     struct {
         void* CodeBase;
         uint32_t CodeSize;
@@ -2720,7 +2725,7 @@ static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_2004, VsmPerformanceData
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_2004, NumaMemoryRanges) == 0xcf0, "LOADER_PARAMETER_EXTENSION_WIN10_2004 NumaMemoryRanges");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_2004, NumaMemoryRangeCount) == 0xcf4, "LOADER_PARAMETER_EXTENSION_WIN10_2004 NumaMemoryRangeCount");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_2004, IommuFaultPolicy) == 0xcf8, "LOADER_PARAMETER_EXTENSION_WIN10_2004 IommuFaultPolicy");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(LOADER_PARAMETER_EXTENSION_WIN10_2004) == 0xdf0, "LOADER_PARAMETER_EXTENSION_WIN10_2004 has incorrect size.");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_2004, Size) == 0x0, "LOADER_PARAMETER_EXTENSION_WIN10_2004 Size");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_2004, Profile) == 0x4, "LOADER_PARAMETER_EXTENSION_WIN10_2004 Profile");
@@ -2840,7 +2845,7 @@ typedef struct {
 
 #ifdef _X86_
 static_assert(sizeof(LOADER_FEATURE_CONFIGURATION_INFORMATION) == 0x30, "LOADER_FEATURE_CONFIGURATION_INFORMATION has incorrect size.");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(LOADER_FEATURE_CONFIGURATION_INFORMATION) == 0x48, "LOADER_FEATURE_CONFIGURATION_INFORMATION has incorrect size.");
 #endif
 
@@ -2875,12 +2880,12 @@ static_assert(offsetof(OFFLINE_CRASHDUMP_CONFIGURATION_TABLE_V2, ResetDataSize) 
 typedef struct {
     uint32_t Size;
     PROFILE_PARAMETER_BLOCK Profile;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding1;
 #endif
     void* EmInfFileImage;
     uint32_t EmInfFileSize;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding2;
 #endif
     void* TriageDumpBlock;
@@ -2891,7 +2896,7 @@ typedef struct {
     void* DrvDBPatchImage;
     uint32_t DrvDBPatchSize;
     NETWORK_LOADER_BLOCK* NetworkLoaderBlock;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint8_t* HalpIRQLToTPR;
     uint8_t* HalpVectorToIRQL;
 #endif
@@ -2928,7 +2933,7 @@ typedef struct {
     void* WmdTestResult;
     GUID BootIdentifier;
     uint32_t ResumePages;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding4;
 #endif
     void* DumpHeader;
@@ -2937,7 +2942,7 @@ typedef struct {
     void* NumaGroupAssignment;
     LIST_ENTRY AttachedHives;
     uint32_t MemoryCachingRequirementsCount;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding5;
 #endif
     void* MemoryCachingRequirements;
@@ -2978,13 +2983,15 @@ typedef struct {
     OFFLINE_CRASHDUMP_CONFIGURATION_TABLE_V2 OfflineCrashdumpConfigurationTable;
     UNICODE_STRING ManufacturingProfile;
     void* BbtBuffer;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint32_t padding6;
 #endif
+#ifndef __aarch64__
     uint64_t XsaveAllowedFeatures;
     uint32_t XsaveFlags;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding7;
+#endif
 #endif
     void* BootOptions;
     uint32_t IumEnablement;
@@ -2996,8 +3003,10 @@ typedef struct {
     LOADER_HIVE_RECOVERY_INFO SystemHiveRecoveryInfo;
     uint32_t SoftRestartCount;
     int64_t SoftRestartTime;
+#ifdef _WIN64
 #ifdef __x86_64__
     void* HypercallCodeVa;
+#endif
     void* HalVirtualAddress;
     uint64_t HalNumberOfBytes;
 #endif
@@ -3006,7 +3015,7 @@ typedef struct {
     uint32_t Reserved1;
     char NtBuildLab[0xe0];
     char NtBuildLabEx[0xe0];
-#ifndef __x86_64__
+#ifndef _WIN64
     uint32_t padding8;
 #endif
     LOADER_RESET_REASON ResetReason;
@@ -3024,7 +3033,7 @@ typedef struct {
     NUMA_MEMORY_RANGE* NumaMemoryRanges;
     uint32_t NumaMemoryRangeCount;
     uint32_t IommuFaultPolicy;
-#ifndef __x86_64__
+#ifndef _WIN64
     uint32_t padding9;
 #endif
     LOADER_FEATURE_CONFIGURATION_INFORMATION FeatureConfigurationInformation;
@@ -3193,9 +3202,88 @@ static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, NumaMemoryRanges) 
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, NumaMemoryRangeCount) == 0xde8, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 NumaMemoryRangeCount");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, IommuFaultPolicy) == 0xdec, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 IommuFaultPolicy");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, FeatureConfigurationInformation) == 0xdf0, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 FeatureConfigurationInformation");
+#elif defined(__aarch64__)
+// offsets from ntkrnlmp.pdb for Windows 10 21H2 arm64
+static_assert(sizeof(LOADER_PARAMETER_EXTENSION_WIN10_21H1) == 0xe10, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 has incorrect size.");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, Size) == 0x0, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 Size");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, Profile) == 0x4, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 Profile");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, EmInfFileImage) == 0x18, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 EmInfFileImage");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, EmInfFileSize) == 0x20, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 EmInfFileSize");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, TriageDumpBlock) == 0x28, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 TriageDumpBlock");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, HeadlessLoaderBlock) == 0x30, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 HeadlessLoaderBlock");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, SMBiosEPSHeader) == 0x38, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 SMBiosEPSHeader");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, DrvDBImage) == 0x40, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 DrvDBImage");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, DrvDBSize) == 0x48, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 DrvDBSize");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, DrvDBPatchImage) == 0x50, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 DrvDBPatchImage");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, DrvDBPatchSize) == 0x58, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 DrvDBPatchSize");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, NetworkLoaderBlock) == 0x60, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 NetworkLoaderBlock");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, FirmwareDescriptorListHead) == 0x68, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 FirmwareDescriptorListHead");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, AcpiTable) == 0x78, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 AcpiTable");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, AcpiTableSize) == 0x80, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 AcpiTableSize");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, LoaderPerformanceData) == 0x88, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 LoaderPerformanceData");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, BootApplicationPersistentData) == 0xe8, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 BootApplicationPersistentData");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, WmdTestResult) == 0xf8, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 WmdTestResult");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, BootIdentifier) == 0x100, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 BootIdentifier");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, ResumePages) == 0x110, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 ResumePages");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, DumpHeader) == 0x118, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 DumpHeader");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, BgContext) == 0x120, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 BgContext");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, NumaLocalityInfo) == 0x128, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 NumaLocalityInfo");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, NumaGroupAssignment) == 0x130, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 NumaGroupAssignment");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, AttachedHives) == 0x138, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 AttachedHives");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, MemoryCachingRequirementsCount) == 0x148, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 MemoryCachingRequirementsCount");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, MemoryCachingRequirements) == 0x150, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 MemoryCachingRequirements");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, BootEntropyResult) == 0x158, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 BootEntropyResult");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, ProcessorCounterFrequency) == 0x9c0, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 ProcessorCounterFrequency");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, HypervisorExtension) == 0x9c8, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 HypervisorExtension");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, HardwareConfigurationId) == 0xa08, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 HardwareConfigurationId");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, HalExtensionModuleList) == 0xa18, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 HalExtensionModuleList");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, SystemTime) == 0xa28, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 SystemTime");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, TimeStampAtSystemTimeRead) == 0xa30, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 TimeStampAtSystemTimeRead");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, BootFlags) == 0xa38, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 BootFlags");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, InternalBootFlags) == 0xa40, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 InternalBootFlags");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, WfsFPData) == 0xa48, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 WfsFPData");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, WfsFPDataSize) == 0xa50, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 WfsFPDataSize");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, BugcheckParameters) == 0xa58, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 BugcheckParameters");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, ApiSetSchema) == 0xa80, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 ApiSetSchema");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, ApiSetSchemaSize) == 0xa88, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 ApiSetSchemaSize");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, ApiSetSchemaExtensions) == 0xa90, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 ApiSetSchemaExtensions");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, AcpiBiosVersion) == 0xaa0, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 AcpiBiosVersion");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, SmbiosVersion) == 0xab0, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 SmbiosVersion");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, EfiVersion) == 0xac0, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 EfiVersion");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, KdDebugDevice) == 0xad0, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 KdDebugDevice");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, OfflineCrashdumpConfigurationTable) == 0xad8, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 OfflineCrashdumpConfigurationTable");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, ManufacturingProfile) == 0xaf8, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 ManufacturingProfile");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, BbtBuffer) == 0xb08, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 BbtBuffer");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, BootOptions) == 0xb10, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 BootOptions");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, IumEnablement) == 0xb18, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 IumEnablement");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, IumPolicy) == 0xb1c, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 IumPolicy");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, IumStatus) == 0xb20, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 IumStatus");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, BootId) == 0xb24, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 BootId");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, CodeIntegrityData) == 0xb28, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 CodeIntegrityData");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, CodeIntegrityDataSize) == 0xb30, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 CodeIntegrityDataSize");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, SystemHiveRecoveryInfo) == 0xb34, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 SystemHiveRecoveryInfo");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, SoftRestartCount) == 0xb48, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 SoftRestartCount");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, SoftRestartTime) == 0xb50, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 SoftRestartTime");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, HalVirtualAddress) == 0xb58, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 HalVirtualAddress");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, HalNumberOfBytes) == 0xb60, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 HalNumberOfBytes");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, LeapSecondData) == 0xb68, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 LeapSecondData");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, MajorRelease) == 0xb70, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 MajorRelease");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, Reserved1) == 0xb74, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 Reserved1");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, NtBuildLab) == 0xb78, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 NtBuildLab");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, NtBuildLabEx) == 0xc58, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 NtBuildLabEx");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, ResetReason) == 0xd38, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 ResetReason");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, MaxPciBusNumber) == 0xd68, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 MaxPciBusNumber");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, FeatureSettings) == 0xd6c, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 FeatureSettings");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, HotPatchReserveSize) == 0xd70, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 HotPatchReserveSize");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, RetpolineReserveSize) == 0xd74, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 RetpolineReserveSize");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, VsmPerformanceData) == 0xd78, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 VsmPerformanceData");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, NumaMemoryRanges) == 0xdb8, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 NumaMemoryRanges");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, NumaMemoryRangeCount) == 0xdc0, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 NumaMemoryRangeCount");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, IommuFaultPolicy) == 0xdc4, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 IommuFaultPolicy");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN10_21H1, FeatureConfigurationInformation) == 0xdc8, "LOADER_PARAMETER_EXTENSION_WIN10_21H1 FeatureConfigurationInformation");
 #endif
 
-#ifdef __x86_64__
+#ifdef _WIN64
 
 typedef struct {
     uint32_t MaxLoggers;
@@ -3786,7 +3874,7 @@ static_assert(offsetof(LOADER_PARAMETER_BLOCK_WS03, OemFontFile) == 0x50, "LOADE
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WS03, SetupLdrBlock) == 0x54, "LOADER_PARAMETER_BLOCK_WS03 SetupLdrBlock");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WS03, Extension) == 0x58, "LOADER_PARAMETER_BLOCK_WS03 Extension");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WS03, u.I386) == 0x5c, "LOADER_PARAMETER_BLOCK_WS03 I386");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(LOADER_PARAMETER_BLOCK_WS03) == 0xc8, "LOADER_PARAMETER_BLOCK_WS03 has incorrect size.");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WS03, LoadOrderListHead) == 0x0, "LOADER_PARAMETER_BLOCK_WS03 LoadOrderListHead");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WS03, MemoryDescriptorListHead) == 0x10, "LOADER_PARAMETER_BLOCK_WS03 MemoryDescriptorListHead");
@@ -3899,7 +3987,7 @@ static_assert(offsetof(LOADER_PARAMETER_BLOCK_VISTA, SetupLdrBlock) == 0x54, "LO
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_VISTA, Extension) == 0x58, "LOADER_PARAMETER_BLOCK_VISTA Extension");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_VISTA, u.I386) == 0x5c, "LOADER_PARAMETER_BLOCK_VISTA I386");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_VISTA, FirmwareInformation) == 0x68, "LOADER_PARAMETER_BLOCK_VISTA FirmwareInformation");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(LOADER_PARAMETER_BLOCK_VISTA) == 0xe8, "LOADER_PARAMETER_BLOCK_VISTA has incorrect size.");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_VISTA, LoadOrderListHead) == 0x0, "LOADER_PARAMETER_BLOCK_VISTA LoadOrderListHead");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_VISTA, MemoryDescriptorListHead) == 0x10, "LOADER_PARAMETER_BLOCK_VISTA MemoryDescriptorListHead");
@@ -3982,7 +4070,7 @@ static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN7, OemFontFile) == 0x60, "LOADE
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN7, Extension) == 0x64, "LOADER_PARAMETER_BLOCK_WIN7 Extension");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN7, u.I386) == 0x68, "LOADER_PARAMETER_BLOCK_WIN7 I386");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN7, FirmwareInformation) == 0x74, "LOADER_PARAMETER_BLOCK_WIN7 FirmwareInformation");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(LOADER_PARAMETER_BLOCK_WIN7) == 0xf0, "LOADER_PARAMETER_BLOCK_WIN7 has incorrect size.");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN7, OsMajorVersion) == 0x0, "LOADER_PARAMETER_BLOCK_WIN7 OsMajorVersion");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN7, OsMinorVersion) == 0x4, "LOADER_PARAMETER_BLOCK_WIN7 OsMinorVersion");
@@ -4076,7 +4164,7 @@ static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN8, ArcDiskInformation) == 0x70,
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN8, Extension) == 0x74, "LOADER_PARAMETER_BLOCK_WIN8 Extension");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN8, u.I386) == 0x78, "LOADER_PARAMETER_BLOCK_WIN8 I386");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN8, FirmwareInformation) == 0x84, "LOADER_PARAMETER_BLOCK_WIN8 FirmwareInformation");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(LOADER_PARAMETER_BLOCK_WIN8) == 0x118, "LOADER_PARAMETER_BLOCK_WIN8 has incorrect size.");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN8, OsMajorVersion) == 0x0, "LOADER_PARAMETER_BLOCK_WIN8 OsMajorVersion");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN8, OsMinorVersion) == 0x4, "LOADER_PARAMETER_BLOCK_WIN8 OsMinorVersion");
@@ -4192,7 +4280,7 @@ static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN81, ArcDiskInformation) == 0x70
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN81, Extension) == 0x74, "LOADER_PARAMETER_BLOCK_WIN81 Extension");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN81, u.I386) == 0x78, "LOADER_PARAMETER_BLOCK_WIN81 I386");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN81, FirmwareInformation) == 0x84, "LOADER_PARAMETER_BLOCK_WIN81 FirmwareInformation");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(LOADER_PARAMETER_BLOCK_WIN81) == 0x128, "LOADER_PARAMETER_BLOCK_WIN81 has incorrect size.");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN81, OsMajorVersion) == 0x0, "LOADER_PARAMETER_BLOCK_WIN81 OsMajorVersion");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN81, OsMinorVersion) == 0x4, "LOADER_PARAMETER_BLOCK_WIN81 OsMinorVersion");
@@ -4298,7 +4386,7 @@ static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN10, FirmwareInformation) == 0x9
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN10, OsBootstatPathName) == 0xbc, "LOADER_PARAMETER_BLOCK_WIN10 OsBootstatPathName");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN10, ArcOSDataDeviceName) == 0xc0, "LOADER_PARAMETER_BLOCK_WIN10 ArcOSDataDeviceName");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN10, ArcWindowsSysPartName) == 0xc4, "LOADER_PARAMETER_BLOCK_WIN10 ArcWindowsSysPartName");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(LOADER_PARAMETER_BLOCK_WIN10) == 0x160, "LOADER_PARAMETER_BLOCK_WIN10 has incorrect size.");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN10, OsMajorVersion) == 0x0, "LOADER_PARAMETER_BLOCK_WIN10 OsMajorVersion");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN10, OsMinorVersion) == 0x4, "LOADER_PARAMETER_BLOCK_WIN10 OsMinorVersion");
@@ -4334,7 +4422,7 @@ static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN10, ArcOSDataDeviceName) == 0x1
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN10, ArcWindowsSysPartName) == 0x158, "LOADER_PARAMETER_BLOCK_WIN10 ArcWindowsSysPartName");
 #endif
 
-#ifdef __x86_64__
+#ifdef _WIN64
 
 typedef struct {
     struct RTL_BALANCED_NODE* Root;
@@ -4899,6 +4987,19 @@ typedef struct _KPCR {
 } KPCR;
 
 static_assert(offsetof(KPCR, PrcbData) == 0x180, "KPCR PrcbData has incorrect offset.");
+
+#elif defined(__aarch64__)
+
+// from ntkrnlmp.pdb for Windows 10 21H2 arm64; only the fields Quibble touches are spelled out
+typedef struct _KPCR {
+    uint8_t NtTib[0x18];
+    struct _KPCR* Self;
+    uint8_t Unused1[0x980 - 0x20];
+    uint8_t PrcbData;
+} KPCR;
+
+static_assert(offsetof(KPCR, Self) == 0x18, "KPCR Self has incorrect offset.");
+static_assert(offsetof(KPCR, PrcbData) == 0x980, "KPCR PrcbData has incorrect offset.");
 #endif
 
 /* See BOOT_GRAPHICS_CONTEXT below. The kernel stores a copy of this as nt!BgInternal,
@@ -4913,7 +5014,7 @@ typedef struct {
     uint32_t width;
     uint32_t pixels_per_scan_line; // ?
     uint32_t format; // ?
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t bits_per_pixel; // ?
 #endif
     void* unk5;
@@ -4922,7 +5023,7 @@ typedef struct {
 
 #ifdef _X86_
 static_assert(sizeof(bg_internal) == 0x1c, "bg_internal has incorrect size.");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(bg_internal) == 0x28, "bg_internal has incorrect size.");
 #endif
 
@@ -4946,7 +5047,7 @@ typedef struct {
     uint32_t unk7;
     void* mui;
     uint32_t mui_size;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding1;
 #endif
     void* logo_bitmap;
@@ -4963,7 +5064,7 @@ typedef struct {
     void* unk19;
     void* reserve_pool;
     uint32_t reserve_pool_size;
-#ifdef __x86_64__
+#ifdef _WIN64
     uint32_t padding2;
 #endif
     void* string_resources;
@@ -5010,7 +5111,7 @@ static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V1, block2.reserve_pool) == 0x90, "
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V1, block2.reserve_pool_size) == 0x94, "BOOT_GRAPHICS_CONTEXT_V1 reserve_pool_size");
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V1, block2.string_resources) == 0x98, "BOOT_GRAPHICS_CONTEXT_V1 string_resources");
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V1, block2.progress_resources) == 0x9c, "BOOT_GRAPHICS_CONTEXT_V1 progress_resources");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(BOOT_GRAPHICS_CONTEXT_V1) == 0xe0, "BOOT_GRAPHICS_CONTEXT_V1 has incorrect size.");
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V1, block1.unk1) == 0x0, "BOOT_GRAPHICS_CONTEXT_V1 unk1");
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V1, block1.unk2) == 0x8, "BOOT_GRAPHICS_CONTEXT_V1 unk2");
@@ -5085,7 +5186,7 @@ static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V2, block2.reserve_pool_size) == 0x
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V2, block2.string_resources) == 0x98, "BOOT_GRAPHICS_CONTEXT_V2 string_resources");
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V2, block2.progress_resources) == 0x9c, "BOOT_GRAPHICS_CONTEXT_V2 progress_resources");
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V2, edid) == 0xa0, "BOOT_GRAPHICS_CONTEXT_V2 edid");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(BOOT_GRAPHICS_CONTEXT_V2) == 0x160, "BOOT_GRAPHICS_CONTEXT_V2 has incorrect size.");
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V2, block1.unk1) == 0x0, "BOOT_GRAPHICS_CONTEXT_V2 unk1");
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V2, block1.unk2) == 0x8, "BOOT_GRAPHICS_CONTEXT_V2 unk2");
@@ -5183,7 +5284,7 @@ static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V3, unk20) == 0x138, "BOOT_GRAPHICS
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V3, unk21) == 0x13c, "BOOT_GRAPHICS_CONTEXT_V3 unk21");
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V3, unk22) == 0x140, "BOOT_GRAPHICS_CONTEXT_V3 unk22");
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V3, unk23) == 0x144, "BOOT_GRAPHICS_CONTEXT_V3 unk23");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(BOOT_GRAPHICS_CONTEXT_V3) == 0x190, "BOOT_GRAPHICS_CONTEXT_V3 has incorrect size.");
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V3, block1.unk1) == 0x0, "BOOT_GRAPHICS_CONTEXT_V3 unk1");
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V3, block1.unk2) == 0x8, "BOOT_GRAPHICS_CONTEXT_V3 unk2");
@@ -5294,7 +5395,7 @@ static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V4, unk20) == 0x140, "BOOT_GRAPHICS
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V4, unk21) == 0x144, "BOOT_GRAPHICS_CONTEXT_V4 unk21");
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V4, unk22) == 0x148, "BOOT_GRAPHICS_CONTEXT_V4 unk22");
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V4, unk23) == 0x14c, "BOOT_GRAPHICS_CONTEXT_V4 unk23");
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
 static_assert(sizeof(BOOT_GRAPHICS_CONTEXT_V4) == 0x1a0, "BOOT_GRAPHICS_CONTEXT_V4 has incorrect size.");
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V4, block1.unk1) == 0x0, "BOOT_GRAPHICS_CONTEXT_V4 unk1");
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V4, block1.unk2) == 0x8, "BOOT_GRAPHICS_CONTEXT_V4 unk2");

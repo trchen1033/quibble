@@ -29,6 +29,7 @@
 #include "misc.h"
 #include "win.h"
 #include "x86.h"
+#include "arm64.h"
 #include "tinymt32.h"
 #include "quibbleproto.h"
 #include "print.h"
@@ -218,6 +219,14 @@ static void get_system_time(int64_t* time) {
     *time = t;
 }
 
+#ifdef __aarch64__
+static uint64_t get_cpu_frequency(EFI_BOOT_SERVICES* bs) {
+    UNUSED(bs);
+
+    // frequency of the generic timer's counter
+    return read_sysreg(cntfrq_el0);
+}
+#else
 static uint64_t get_cpu_frequency(EFI_BOOT_SERVICES* bs) {
     uint64_t tsc1, tsc2;
 
@@ -233,6 +242,7 @@ static uint64_t get_cpu_frequency(EFI_BOOT_SERVICES* bs) {
 
     return (tsc2 - tsc1) * (1000 / delay);
 }
+#endif
 
 using loader_block_variant = std::variant<LOADER_PARAMETER_BLOCK_WS03*,
                                           LOADER_PARAMETER_BLOCK_VISTA*,
@@ -369,6 +379,12 @@ static EFI_STATUS initialize_loader_block(EFI_BOOT_SERVICES* bs, loader_store* s
         strcpy(str, options);
     else
         *str = 0;
+
+#ifdef __aarch64__
+    /* There's no VGA on arm64 - without this the kernel calls into bootvid,
+     * which pokes the legacy VGA ports and bugchecks. winload adds it too. */
+    strcat(str, " NOVGA");
+#endif
 
     loader_block.LoadOptions = str;
 
@@ -737,6 +753,7 @@ static void fix_extension_block_mapping(T& extblock, LIST_ENTRY* mappings) {
         fix_list_mapping(&extblock.ApiSetSchemaExtensions, mappings);
 }
 
+#if defined(_X86_) || defined(__x86_64__)
 static void set_gdt_entry(gdt_entry* gdt, uint16_t selector, uint32_t base, uint32_t limit, uint8_t type,
                           uint8_t ring, bool granularity, uint8_t seg_mode, bool long_mode) {
     gdt_entry* entry = (gdt_entry*)((uint8_t*)gdt + selector);
@@ -1002,6 +1019,8 @@ static void set_idt(idt_entry* idt) {
 #endif
 }
 
+#endif // defined(_X86_) || defined(__x86_64__)
+
 static void* allocate_page(EFI_BOOT_SERVICES* bs) {
     EFI_STATUS Status;
     EFI_PHYSICAL_ADDRESS addr;
@@ -1015,6 +1034,7 @@ static void* allocate_page(EFI_BOOT_SERVICES* bs) {
     return (void*)(uintptr_t)addr;
 }
 
+#if defined(_X86_) || defined(__x86_64__)
 static void find_apic() {
     int cpu_info[4];
 
@@ -1029,6 +1049,7 @@ static void find_apic() {
 
     apic = (void*)((uintptr_t)apic & 0xfffff000);
 }
+#endif
 
 static EFI_STATUS open_file_case_insensitive(EFI_FILE_HANDLE dir, wchar_t** pname, EFI_FILE_HANDLE* h) {
     EFI_STATUS Status;
@@ -3167,7 +3188,7 @@ static EFI_STATUS init_bgcontext(EFI_BOOT_SERVICES* bs, LIST_ENTRY* mappings, vo
     block1->internal.width = gop_info.HorizontalResolution;
     block1->internal.pixels_per_scan_line = gop_info.PixelsPerScanLine;
     block1->internal.format = 5; // 4 = 24-bit colour, 5 = 32-bit colour (see nt!BgpGetBitsPerPixel)
-#ifdef __x86_64__
+#ifdef _WIN64
     block1->internal.bits_per_pixel = 32;
 #endif
     block1->internal.framebuffer = *va;
@@ -3315,6 +3336,7 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
     void* va;
     void* va2;
     loader_store* store;
+#if defined(_X86_) || defined(__x86_64__)
     gdt_entry* gdt;
     idt_entry* idt;
     idt_entry* idt_pa;
@@ -3325,6 +3347,7 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
     KTSS* nmitss = NULL;
     KTSS* dftss = NULL;
     KTSS* mctss = NULL;
+#endif
     void* usd;
     void* store_va;
     void* registry;
@@ -3338,6 +3361,9 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
     unsigned int pathlen, pathwlen;
     wchar_t* pathw;
     KPCR* pcrva = NULL;
+#ifdef _WIN64
+    void* startup_stack = NULL;
+#endif
     bool kdstub_export_loaded = false;
     std::optional<loader_block_variant> loader_block_opt;
     loader_block_variant loader_block;
@@ -3407,7 +3433,7 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
 
 #ifdef _X86_
     va = (void*)0x80000000;
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
     va = (void*)0xfffff80000000000;
 #endif
 
@@ -3425,7 +3451,7 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
     // FIXME - make sure no overlap! Load registry before kernel, and only then errata.inf?
 
     va2 = (void*)0x81800000;
-#elif defined(__x86_64__)
+#elif defined(_WIN64)
     va2 = (void*)0xfffff80800000000;
 #endif
 
@@ -4020,6 +4046,7 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
      * together in a block of 7 pages, with the gaps used for unknown purposes.
      * Something to do with "KVA shadowing" for Spectre / Meltdown mitigation? */
 
+#if defined(_X86_) || defined(__x86_64__)
     {
         EFI_PHYSICAL_ADDRESS addr;
         uint8_t* idtgdt;
@@ -4055,6 +4082,7 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
 
         va = (uint8_t*)va + (IDTGDT_PAGES << EFI_PAGE_SHIFT);
     }
+#endif
 
     {
         EFI_PHYSICAL_ADDRESS addr;
@@ -4099,7 +4127,9 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
         va = (uint8_t*)va + (allocation * EFI_PAGE_SIZE);
     }
 
+#if defined(_X86_) || defined(__x86_64__)
     find_apic();
+#endif
 
     Status = map_nls(bs, &store->nls, &va, &mappings);
     if (EFI_ERROR(Status)) {
@@ -4160,6 +4190,26 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
         return Status;
     }
 
+#ifdef __aarch64__
+    std::visit([&](auto&& e) {
+        if constexpr (requires { e->MemoryCachingRequirements; e->MemoryCachingRequirementsCount; }) {
+            void* list;
+            uint32_t count;
+
+            Status = build_caching_requirements(bs, &mappings, va, &list, &count);
+            if (!EFI_ERROR(Status)) {
+                e->MemoryCachingRequirements = list;
+                e->MemoryCachingRequirementsCount = count;
+            }
+        }
+    }, extension_block);
+
+    if (EFI_ERROR(Status)) {
+        print_error("build_caching_requirements", Status);
+        return Status;
+    }
+#endif
+
     std::visit([&](auto&& b) {
         if constexpr (requires { b->FirmwareInformation.EfiInformation.EfiMemoryMap; }) {
             b->FirmwareInformation.EfiInformation.EfiMemoryMap = efi_runtime_map;
@@ -4174,7 +4224,7 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
         return Status;
     }
 
-#ifdef __x86_64__
+#ifdef _WIN64
     {
         EFI_PHYSICAL_ADDRESS addr;
         unsigned int pages;
@@ -4197,7 +4247,10 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
 
         va = (uint8_t*)va + (pages * EFI_PAGE_SIZE);
 
-        tssphys->Rsp0 = (uintptr_t)va; // end of stack
+        startup_stack = va; // end of stack
+
+#ifdef __x86_64__
+        tssphys->Rsp0 = (uintptr_t)va;
 
         // Some interrupts, such as 2 (NMI), have their own stacks. We allocate all 8 just in case,
         // but Windows won't use all of them.
@@ -4219,6 +4272,7 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
 
             tssphys->Ist[i] = (uintptr_t)va; // end of stack
         }
+#endif
     }
 #endif
 
@@ -4290,7 +4344,9 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
     if (store->debug_device_descriptor.Memory.VirtualAddress)
         store->debug_device_descriptor.Memory.VirtualAddress = find_virtual_address(store->debug_device_descriptor.Memory.VirtualAddress, &mappings);
 
+#if defined(_X86_) || defined(__x86_64__)
     set_idt(idt_pa);
+#endif
 
     std::visit([&](auto&& b) {
         Status = enable_paging(image_handle, bs, &mappings, b->MemoryDescriptorListHead,
@@ -4320,8 +4376,10 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
 
     print_string("Paging enabled.\n");
 
+#if defined(_X86_) || defined(__x86_64__)
     set_gdt(gdt);
     set_idt(idt);
+#endif
 
 #ifdef DEBUG
     print_string("Calling SetVirtualAddressMap" ELLIPSIS "\n");
@@ -4376,13 +4434,27 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
         "lea %1, %%rcx\n\t"
         "call *%2\n\t"
         :
-        : "m" (tss->Rsp0), "m" (store->loader_block), "m" (KiSystemStartup)
+        : "m" (startup_stack), "m" (store->loader_block), "m" (KiSystemStartup)
         : "rcx"
     );
 #else
-    call_startup(tss->Rsp0, &store->loader_block, KiSystemStartup);
+    call_startup(startup_stack, &store->loader_block, KiSystemStartup);
 #endif
 
+#elif defined(__aarch64__)
+    print_string("Calling KiSystemStartup" ELLIPSIS "\n");
+
+    {
+        register void* x0 __asm__("x0") = &store->loader_block;
+
+        __asm__ __volatile__ (
+            "mov sp, %0\n\t"
+            "blr %1\n\t"
+            :
+            : "r" (startup_stack), "r" (KiSystemStartup), "r" (x0)
+            : "memory"
+        );
+    }
 #else
     KiSystemStartup(&store->loader_block);
 #endif
@@ -4529,6 +4601,26 @@ static void change_stack2(EFI_BOOT_SERVICES* bs, EFI_HANDLE image_handle, void* 
         :
         : "m" (bs), "m" (image_handle), "m" (stack_end), "m" (cb)
         : "rax", "rcx", "rdx", "rbx"
+    );
+#elif defined(__aarch64__)
+    /* Inputs are kept out of the caller-saved registers by the clobber list, so
+     * they survive until the call. The old sp and lr are saved on the new stack. */
+    __asm__ __volatile__ (
+        "mov x9, sp\n\t"
+        "mov sp, %2\n\t"
+        "stp x9, x30, [sp, #-16]!\n\t"
+        "mov x0, %0\n\t"
+        "mov x1, %1\n\t"
+        "blr %3\n\t"
+        "ldp x9, x30, [sp], #16\n\t"
+        "mov sp, x9\n\t"
+        :
+        : "r" (bs), "r" (image_handle), "r" (stack_end), "r" (cb)
+        : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11",
+          "x12", "x13", "x14", "x15", "x16", "x17", "x30",
+          "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v16", "v17", "v18", "v19",
+          "v20", "v21", "v22", "v23", "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31",
+          "cc", "memory"
     );
 #endif
 }

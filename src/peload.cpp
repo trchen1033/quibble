@@ -89,6 +89,11 @@ static bool check_header(uint8_t* data, size_t size, IMAGE_NT_HEADERS** nth) {
         print_string("Unsupported architecture.\n");
         return false;
     }
+#elif defined(__aarch64__)
+    if (nt_header->FileHeader.Machine != IMAGE_FILE_MACHINE_ARM64) {
+        print_string("Unsupported architecture.\n");
+        return false;
+    }
 #endif
 
     // FIXME - make sure optional header size is at least minimum

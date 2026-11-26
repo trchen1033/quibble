@@ -34,6 +34,7 @@ set(SRC_FILES src/apiset.cpp
     src/reg.cpp
     src/tinymt32.cpp
     src/print.cpp
+    src/serial.cpp
     src/font.s)
 
 if(MSVC)

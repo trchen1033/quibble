@@ -5,6 +5,7 @@
 #include "misc.h"
 #include "peload.h"
 #include "x86.h"
+#include "arm64.h"
 #include "print.h"
 
 typedef int32_t NTSTATUS;
@@ -514,6 +515,16 @@ EFI_STATUS allocate_kdnet_hw_context(EFI_PE_IMAGE* kdstub, DEBUG_DEVICE_DESCRIPT
 }
 
 static uint32_t __stdcall get_device_pci_data_by_offset(uint32_t bus, uint32_t slot, void* data, uint32_t offset, uint32_t length) {
+#ifdef __aarch64__
+    // FIXME - use ECAM, as found in the ACPI MCFG table
+    UNUSED(bus);
+    UNUSED(slot);
+    UNUSED(data);
+    UNUSED(offset);
+    UNUSED(length);
+
+    return 0;
+#else
     uint32_t address = 0x80000000 | ((bus & 0xff) << 16) | ((slot & 0x1f) << 11);
 
     if (offset % sizeof(uint32_t) == 0 && length % sizeof(uint32_t) == 0) {
@@ -552,9 +563,20 @@ static uint32_t __stdcall get_device_pci_data_by_offset(uint32_t bus, uint32_t s
     }
 
     return 0;
+#endif
 }
 
 static uint32_t __stdcall set_device_pci_data_by_offset(uint32_t bus, uint32_t slot, void* data, uint32_t offset, uint32_t length) {
+#ifdef __aarch64__
+    // FIXME - use ECAM, as found in the ACPI MCFG table
+    UNUSED(bus);
+    UNUSED(slot);
+    UNUSED(data);
+    UNUSED(offset);
+    UNUSED(length);
+
+    return 0;
+#else
     uint32_t address = 0x80000000 | ((bus & 0xff) << 16) | ((slot & 0x1f) << 11);
 
     if (offset % sizeof(uint32_t) == 0 && length % sizeof(uint32_t) == 0) {
@@ -595,6 +617,7 @@ static uint32_t __stdcall set_device_pci_data_by_offset(uint32_t bus, uint32_t s
     }
 
     return 0;
+#endif
 }
 
 static uint8_t __stdcall read_register_uchar(uint8_t* addr) {
@@ -622,6 +645,12 @@ static void __stdcall write_register_ulong(uint32_t* addr, uint32_t value) {
 }
 
 static void __stdcall stall_cpu(uint32_t microseconds) {
+#ifdef __aarch64__
+    uint64_t end = read_sysreg(cntvct_el0) + (cpu_frequency / 1000000ull) * microseconds;
+
+    while (read_sysreg(cntvct_el0) < end) {
+    }
+#else
     uint64_t tsc;
 
     tsc = __rdtsc();
@@ -631,14 +660,32 @@ static void __stdcall stall_cpu(uint32_t microseconds) {
         if (__rdtsc() >= tsc)
             return;
     }
+#endif
 }
 
 static void __stdcall write_port_ulong(uint16_t port, uint32_t value) {
+#ifdef __aarch64__
+    // no I/O ports on arm64
+    UNUSED(port);
+    UNUSED(value);
+#else
     __outdword(port, value);
+#endif
 }
 
 static void* __stdcall get_physical_address(void* va) {
-#ifdef __x86_64__
+#if defined(__aarch64__)
+    uint64_t par;
+
+    __asm__ __volatile__ ("at s1e1r, %0" : : "r" (va));
+    isb();
+    par = read_sysreg(par_el1);
+
+    if (par & 1) // translation fault
+        return NULL;
+
+    return (void*)((par & 0xfffffffff000ull) | ((uintptr_t)va & 0xfff));
+#elif defined(__x86_64__)
     uintptr_t addr = (uintptr_t)va, ret;
     uint64_t off1, off2, off3, off4;
     HARDWARE_PTE_PAE* map = (HARDWARE_PTE_PAE*)SELFMAP_PML4;
