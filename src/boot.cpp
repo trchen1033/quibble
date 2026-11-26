@@ -30,6 +30,7 @@
 #include "win.h"
 #include "x86.h"
 #include "arm64.h"
+#include "bitlocker.h"
 #include "tinymt32.h"
 #include "quibbleproto.h"
 #include "print.h"
@@ -3443,6 +3444,33 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
         goto end;
     }
 
+    {
+        uint64_t keyring;
+
+        // pass the keys for any BitLocker volumes we unlocked on to fvevol.sys
+        Status = bitlocker_create_keyring(bs, &mappings, &keyring);
+        if (Status == EFI_SUCCESS) {
+            static const char fveboot[] = " FVEBOOT=";
+            size_t len = options ? strlen(options) : 0;
+            char* opts;
+
+            Status = bs->AllocatePool(EfiLoaderData, len + sizeof(fveboot) + 20, (void**)&opts);
+            if (EFI_ERROR(Status)) {
+                print_error("AllocatePool", Status);
+                goto end;
+            }
+
+            if (options)
+                memcpy(opts, options, len);
+
+            dec_to_str(stpcpy(opts + len, fveboot), keyring);
+            options = opts;
+        } else if (Status != EFI_NOT_FOUND) {
+            print_error("bitlocker_create_keyring", Status);
+            goto end;
+        }
+    }
+
     InitializeListHead(&drivers);
     InitializeListHead(&core_drivers);
 
@@ -5029,7 +5057,8 @@ static bool parse_arc_partition_name(const char* arc_name, unsigned int arc_name
 }
 
 static EFI_STATUS parse_arc_name(EFI_BOOT_SERVICES* bs, char* system_path, EFI_FILE_IO_INTERFACE** fs,
-                                 char** arc_name, char** path, EFI_HANDLE* fs_handle) {
+                                 char** arc_name, char** path, EFI_HANDLE* fs_handle,
+                                 const char* bitlocker_password) {
     EFI_STATUS Status;
     EFI_GUID guid = SIMPLE_FILE_SYSTEM_PROTOCOL;
     char* s;
@@ -5075,6 +5104,14 @@ static EFI_STATUS parse_arc_name(EFI_BOOT_SERVICES* bs, char* system_path, EFI_F
             print_string(s);
 
             return EFI_INVALID_PARAMETER;
+        }
+
+        if (bitlocker_is_encrypted(bs, bd->device_path)) {
+            Status = bitlocker_unlock(bs, bd, bitlocker_password);
+            if (EFI_ERROR(Status)) {
+                print_error("bitlocker_unlock", Status);
+                return Status;
+            }
         }
 
         Status = bs->LocateDevicePath(&guid, &bd->device_path, fs_handle);
@@ -5225,7 +5262,7 @@ static void EFIAPI stack_changed(EFI_BOOT_SERVICES* bs, EFI_HANDLE image_handle)
         return;
     }
 
-    Status = parse_arc_name(bs, opt->system_path, &fs, &arc_name, &path, &fs_handle);
+    Status = parse_arc_name(bs, opt->system_path, &fs, &arc_name, &path, &fs_handle, opt->bitlocker_password);
     if (EFI_ERROR(Status)) {
         bs->WaitForEvent(1, &systable->ConIn->WaitForKey, &Event);
         return;

@@ -86,6 +86,7 @@ typedef struct {
     wchar_t* namew;
     char* system_path;
     char* options;
+    char* bitlocker_password; // for testing only - it's stored in the clear
 } boot_option;
 
 typedef struct {

@@ -344,6 +344,16 @@ static EFI_STATUS populate_options_from_ini(LIST_ENTRY* ini_sections, unsigned i
                             }
 
                             memcpy(opt->options, v2->value, len + 1);
+                        } else if (!stricmp(v2->name, "BitLockerRecoveryPassword")) {
+                            unsigned int len = strlen(v2->value);
+
+                            Status = systable->BootServices->AllocatePool(EfiLoaderData, len + 1, (void**)&opt->bitlocker_password);
+                            if (EFI_ERROR(Status)) {
+                                print_error("AllocatePool", Status);
+                                return Status;
+                            }
+
+                            memcpy(opt->bitlocker_password, v2->value, len + 1);
                         }
                     }
 
