@@ -67,11 +67,21 @@ target_include_directories(quibble PUBLIC src)
 
 set_target_properties(quibble PROPERTIES SUFFIX ".efi")
 
-include_directories(/usr/include/efi)
+if(NOT EFI_INCLUDE_DIR)
+    if(DEFINED ENV{EFI_INCLUDE_DIR})
+        set(EFI_INCLUDE_DIR $ENV{EFI_INCLUDE_DIR})
+    else()
+        set(EFI_INCLUDE_DIR /usr/include/efi)
+    endif()
+endif()
+
+include_directories(${EFI_INCLUDE_DIR})
 if (${CMAKE_SYSTEM_PROCESSOR} STREQUAL "AMD64" OR ${CMAKE_SYSTEM_PROCESSOR} STREQUAL "x86_64")
-    include_directories(/usr/include/efi/x86_64)
+    include_directories(${EFI_INCLUDE_DIR}/x86_64)
 elseif (${CMAKE_SYSTEM_PROCESSOR} STREQUAL "X86")
-    include_directories(/usr/include/efi/ia32)
+    include_directories(${EFI_INCLUDE_DIR}/ia32)
+elseif (${CMAKE_SYSTEM_PROCESSOR} STREQUAL "ARM64" OR ${CMAKE_SYSTEM_PROCESSOR} STREQUAL "aarch64")
+    include_directories(${EFI_INCLUDE_DIR}/aarch64)
 endif()
 
 target_compile_options(quibble PRIVATE
@@ -105,6 +115,8 @@ endif()
 
 if (${CMAKE_SYSTEM_PROCESSOR} STREQUAL "X86")
 target_link_options(quibble PRIVATE "-e_efi_main")
+elseif (${CMAKE_SYSTEM_PROCESSOR} STREQUAL "ARM64")
+target_link_options(quibble PRIVATE "-Wl,-e,efi_main")
 else()
 target_link_options(quibble PRIVATE "-eefi_main")
 endif()
