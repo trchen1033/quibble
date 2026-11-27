@@ -43,6 +43,19 @@ void aes_xts_decrypt(const aes_key* key1, const aes_key* key2, uint64_t unit, co
 bool aes_ccm_decrypt(const aes_key* key, const uint8_t* nonce, const uint8_t* tag,
                      const uint8_t* in, uint8_t* out, size_t len);
 
+#define SHA1_DIGEST_SIZE 20
+
+typedef struct {
+    uint32_t state[5];
+    uint64_t length;
+    uint8_t buf[64];
+    unsigned int buf_len;
+} sha1_ctx;
+
+void sha1_init(sha1_ctx* ctx);
+void sha1_update(sha1_ctx* ctx, const void* data, size_t len);
+void sha1_final(sha1_ctx* ctx, uint8_t* digest);
+
 #define SHA256_DIGEST_SIZE 32
 
 typedef struct {

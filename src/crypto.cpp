@@ -332,6 +332,104 @@ bool aes_ccm_decrypt(const aes_key* key, const uint8_t* nonce, const uint8_t* ta
     return diff == 0;
 }
 
+static inline uint32_t rol(uint32_t x, unsigned int n) {
+    return (x << n) | (x >> (32 - n));
+}
+
+static void sha1_block(uint32_t* state, const uint8_t* p) {
+    uint32_t w[80], a, b, c, d, e;
+
+    for (unsigned int i = 0; i < 16; i++) {
+        w[i] = ((uint32_t)p[i * 4] << 24) | ((uint32_t)p[i * 4 + 1] << 16) |
+               ((uint32_t)p[i * 4 + 2] << 8) | p[i * 4 + 3];
+    }
+
+    for (unsigned int i = 16; i < 80; i++) {
+        w[i] = rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+    }
+
+    a = state[0]; b = state[1]; c = state[2]; d = state[3]; e = state[4];
+
+    for (unsigned int i = 0; i < 80; i++) {
+        uint32_t f, k, t;
+
+        if (i < 20) {
+            f = (b & c) | (~b & d);
+            k = 0x5a827999;
+        } else if (i < 40) {
+            f = b ^ c ^ d;
+            k = 0x6ed9eba1;
+        } else if (i < 60) {
+            f = (b & c) | (b & d) | (c & d);
+            k = 0x8f1bbcdc;
+        } else {
+            f = b ^ c ^ d;
+            k = 0xca62c1d6;
+        }
+
+        t = rol(a, 5) + f + e + k + w[i];
+        e = d; d = c; c = rol(b, 30); b = a; a = t;
+    }
+
+    state[0] += a; state[1] += b; state[2] += c; state[3] += d; state[4] += e;
+}
+
+void sha1_init(sha1_ctx* ctx) {
+    static const uint32_t init[5] = { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0 };
+
+    memcpy(ctx->state, init, sizeof(init));
+    ctx->length = 0;
+    ctx->buf_len = 0;
+}
+
+void sha1_update(sha1_ctx* ctx, const void* data, size_t len) {
+    auto p = (const uint8_t*)data;
+
+    ctx->length += len;
+
+    while (len > 0) {
+        size_t n = 64 - ctx->buf_len;
+
+        if (n > len)
+            n = len;
+
+        memcpy(&ctx->buf[ctx->buf_len], p, n);
+        ctx->buf_len += (unsigned int)n;
+        p += n;
+        len -= n;
+
+        if (ctx->buf_len == 64) {
+            sha1_block(ctx->state, ctx->buf);
+            ctx->buf_len = 0;
+        }
+    }
+}
+
+void sha1_final(sha1_ctx* ctx, uint8_t* digest) {
+    uint64_t bits = ctx->length * 8;
+    uint8_t pad = 0x80;
+
+    sha1_update(ctx, &pad, 1);
+
+    pad = 0;
+    while (ctx->buf_len != 56) {
+        sha1_update(ctx, &pad, 1);
+    }
+
+    for (int i = 7; i >= 0; i--) {
+        uint8_t b = (uint8_t)(bits >> (i * 8));
+
+        sha1_update(ctx, &b, 1);
+    }
+
+    for (unsigned int i = 0; i < 5; i++) {
+        digest[i * 4] = (uint8_t)(ctx->state[i] >> 24);
+        digest[i * 4 + 1] = (uint8_t)(ctx->state[i] >> 16);
+        digest[i * 4 + 2] = (uint8_t)(ctx->state[i] >> 8);
+        digest[i * 4 + 3] = (uint8_t)ctx->state[i];
+    }
+}
+
 static const uint32_t sha256_k[64] = {
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
