@@ -328,8 +328,8 @@ void itow(int v, wchar_t* w) {
     bool neg = false;
 
     if (v == 0) {
-        s[0] = '0';
-        s[1] = 0;
+        w[0] = '0';
+        w[1] = 0;
         return;
     }
 
