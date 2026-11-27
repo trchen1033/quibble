@@ -34,6 +34,11 @@
 // the loader extension's reserve size (RetpolineReserveSize, later KernelScpReserveSize) is at least that big.
 uint32_t kernel_scp_reserve_size = 0;
 
+#if defined(__x86_64__) || defined(__aarch64__)
+
+#define FO_DVRT_FUNCTION_OVERRIDE 7
+#define FO_NONE 0xffffffff
+
 #ifdef __x86_64__
 
 #ifdef _MSC_VER
@@ -42,12 +47,9 @@ uint32_t kernel_scp_reserve_size = 0;
 #include <cpuid.h>
 #endif
 
-#define FO_DVRT_FUNCTION_OVERRIDE 7
 #define FO_RELOC_X64_REL32 1
 #define FO_MAX_FEATURE 0x161
 #define FO_BITMAP_BYTES 0x2d
-
-#define FO_NONE 0xffffffff
 
 // The kernel keeps a bitmap for user mode (first) and one for kernel mode, each indexed by feature number.
 // We only patch the kernel and HAL, so only need the kernel one.
@@ -225,6 +227,114 @@ static void fo_init_caps(fo_caps& c) {
     fo_set(c, 0x140);
 }
 
+#elif defined(__aarch64__)
+
+#define FO_RELOC_ARM64_BRANCH26 2
+#define FO_ARCH_FEATURE_BASE 0x10000
+#define FO_ARCH_FEATURE_COUNT 0x5e
+
+/* The arm64 kernel has the generic features (below 0x161) and two bitmaps of
+ * architecture-specific ones, from 0x10000. Which of the two applies depends on
+ * the image: the kernel and the HAL use the second, which is the one where e.g.
+ * 0x10035 (use the KSCP section) is set. Only that is kept here. */
+struct fo_caps {
+    uint8_t arch[(FO_ARCH_FEATURE_COUNT + 7) / 8];
+};
+
+static void fo_set(fo_caps& c, unsigned int feature) {
+    feature -= FO_ARCH_FEATURE_BASE;
+
+    if (feature < FO_ARCH_FEATURE_COUNT)
+        c.arch[feature >> 3] |= 1 << (feature & 7);
+}
+
+static bool fo_has(const fo_caps& c, unsigned int feature) {
+    feature -= FO_ARCH_FEATURE_BASE;
+
+    return feature < FO_ARCH_FEATURE_COUNT && (c.arch[feature >> 3] & (1 << (feature & 7)));
+}
+
+#define READ_SYSREG(name) ({ uint64_t v; __asm__ __volatile__ ("mrs %0, " name : "=r" (v)); v; })
+
+/* Port of the kernel-mode half of RtlpInitFunctionOverrideCapabilities, as called
+ * by MiInitializeFunctionOverrides with no opt-in capabilities in the loader block. */
+static void fo_init_caps(fo_caps& c) {
+    uint64_t isar0 = READ_SYSREG("ID_AA64ISAR0_EL1");
+    uint64_t isar1 = READ_SYSREG("ID_AA64ISAR1_EL1");
+    uint64_t pfr0 = READ_SYSREG("ID_AA64PFR0_EL1");
+    uint64_t mmfr2 = READ_SYSREG("S3_0_C0_C7_2"); // ID_AA64MMFR2_EL1
+    uint64_t midr = READ_SYSREG("MIDR_EL1");
+    uint64_t dczid = READ_SYSREG("DCZID_EL0");
+
+    memset(&c, 0, sizeof(c));
+
+    if (((isar0 >> 12) & 0xf) >= 1) fo_set(c, 0x10004); // SHA256
+    if (((isar0 >> 12) & 0xf) >= 2) fo_set(c, 0x10005); // SHA512
+    if ((isar0 >> 32) & 0xf) fo_set(c, 0x10006); // SHA3
+    if (((isar0 >> 20) & 0xf) >= 2) fo_set(c, 0x10007); // LSE atomics
+    if ((isar0 >> 36) & 0xf) fo_set(c, 0x1000a); // SM3
+    if ((isar0 >> 40) & 0xf) fo_set(c, 0x1000b); // SM4
+    if (((isar0 >> 28) & 0xf) >= 1) fo_set(c, 0x10009); // RDM
+    if ((isar0 >> 44) & 0xf) fo_set(c, 0x1000c); // dot product
+    if ((isar0 >> 48) & 0xf) fo_set(c, 0x1000d); // FHM
+    if ((isar0 >> 52) & 0xf) fo_set(c, 0x1000e); // flag manipulation
+    if (((isar0 >> 52) & 0xf) >= 2) fo_set(c, 0x1000f);
+
+    if (((isar1 >> 16) & 0xf) >= 1) fo_set(c, 0x10010); // FCMA
+    if (((isar1 >> 20) & 0xf) >= 1) fo_set(c, 0x10011); // LRCPC
+    if (((isar1 >> 20) & 0xf) >= 2) fo_set(c, 0x10012);
+    if ((isar1 >> 44) & 0xf) fo_set(c, 0x10013); // BF16
+    if ((isar1 >> 52) & 0xf) fo_set(c, 0x10014); // I8MM
+
+    if ((pfr0 >> 32) & 0xf) { // SVE
+        uint64_t zfr0 = READ_SYSREG("S3_0_C0_C4_4"); // ID_AA64ZFR0_EL1
+
+        fo_set(c, 0x10016);
+
+        if (zfr0 & 0xf) fo_set(c, 0x10017);
+        if ((zfr0 >> 52) & 0xf) fo_set(c, 0x10018);
+        if ((zfr0 >> 56) & 0xf) fo_set(c, 0x10019);
+    }
+
+    if (((pfr0 >> 16) & 0xf) >= 1 && ((pfr0 >> 16) & 0xf) != 0xf) fo_set(c, 0x10015); // FP16
+
+    if ((mmfr2 >> 32) & 0xf) fo_set(c, 0x10008); // AT
+
+    fo_set(c, 0x10035);
+    fo_set(c, 0x10036);
+
+    switch ((midr >> 24) & 0xff) { // implementer
+        case 0x41: fo_set(c, 0x10026); break; // ARM
+        case 0x42: fo_set(c, 0x10027); break;
+        case 0x43: fo_set(c, 0x10028); break;
+        case 0x44: fo_set(c, 0x10029); break;
+        case 0x46: fo_set(c, 0x1002a); break;
+        case 0x49: fo_set(c, 0x1002b); break;
+        case 0x4d: fo_set(c, 0x1002c); break;
+        case 0x4e: fo_set(c, 0x1002d); break;
+        case 0x50: fo_set(c, 0x1002e); break;
+        case 0x51: fo_set(c, 0x1002f); break; // Qualcomm
+        case 0x56: fo_set(c, 0x10030); break;
+        case 0x69: fo_set(c, 0x10031); break;
+        case 0x6d: fo_set(c, 0x10033); break; // Microsoft
+        case 0xc0: fo_set(c, 0x10032); break;
+    }
+
+    if (!(dczid & 0x10)) { // DC ZVA allowed
+        fo_set(c, 0x10023);
+
+        if ((dczid & 0xf) == 4) // 64-byte blocks
+            fo_set(c, 0x10024);
+    }
+
+    fo_set(c, 0x10020);
+    fo_set(c, 0x10003);
+    fo_set(c, 0x1001a);
+    fo_set(c, 0x10002);
+}
+
+#endif
+
 // Walk the decision diagram. Each node is a WORD for the FALSE edge, a WORD for the TRUE edge, and a DWORD
 // which is the feature number to test; a node pointing at itself with both edges is a result, with the
 // DWORD being the index of the replacement, and one pointing at the first node with both edges (and not
@@ -342,15 +452,24 @@ static unsigned int apply(uint8_t* image, uint32_t size, uint8_t* block, uint32_
                     uint16_t e = entries[i];
                     uint32_t site;
 
-                    if ((e >> 12) != FO_RELOC_X64_REL32)
-                        continue;
-
                     site = page + (e & 0xfff);
 
                     if (site + sizeof(uint32_t) > size)
                         continue;
 
+#ifdef __x86_64__
+                    if ((e >> 12) != FO_RELOC_X64_REL32)
+                        continue;
+
                     *(int32_t*)(image + site) = (int32_t)(target - (site + sizeof(uint32_t)));
+#else
+                    // a B or BL to the original function
+                    if ((e >> 12) != FO_RELOC_ARM64_BRANCH26)
+                        continue;
+
+                    *(uint32_t*)(image + site) = (*(uint32_t*)(image + site) & 0xfc000000) |
+                                                 (((target - site) >> 2) & 0x3ffffff);
+#endif
                     count++;
                 }
 
@@ -389,7 +508,7 @@ void apply_function_overrides(uint8_t* image, uint32_t size) {
     sections = (IMAGE_SECTION_HEADER*)((uint8_t*)&nt->OptionalHeader64 + nt->FileHeader.SizeOfOptionalHeader);
 
     for (unsigned int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
-        if (!memcmp(sections[i].Name, "KSCP    ", 8))
+        if (!memcmp(sections[i].Name, "KSCP\0\0\0\0", 8))
             kernel_scp_reserve_size += (sections[i].VirtualSize + 0xfff) & ~0xfffu;
     }
 
