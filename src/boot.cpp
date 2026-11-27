@@ -112,6 +112,7 @@ typedef struct {
         BOOT_GRAPHICS_CONTEXT_V2 bgc_v2;
         BOOT_GRAPHICS_CONTEXT_V3 bgc_v3;
         BOOT_GRAPHICS_CONTEXT_V4 bgc_v4;
+        BOOT_GRAPHICS_CONTEXT_V5 bgc_v5;
     };
 } loader_store;
 
@@ -3556,7 +3557,7 @@ static EFI_STATUS init_bgcontext(EFI_BOOT_SERVICES* bs, LIST_ENTRY* mappings, vo
     } else { // 1803 on
         BOOT_GRAPHICS_CONTEXT_V4* bgc4 = (BOOT_GRAPHICS_CONTEXT_V4*)bgc;
 
-        bg_version = 4;
+        bg_version = build >= WIN11_BUILD_24H2 ? 5 : 4;
         block1 = &bgc4->block1;
         block2 = &bgc4->block2;
         bg_edid = bgc4->edid;

@@ -5738,3 +5738,15 @@ static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V4, unk21) == 0x194, "BOOT_GRAPHICS
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V4, unk22) == 0x198, "BOOT_GRAPHICS_CONTEXT_V4 unk22");
 static_assert(offsetof(BOOT_GRAPHICS_CONTEXT_V4, unk23) == 0x19c, "BOOT_GRAPHICS_CONTEXT_V4 unk23");
 #endif
+
+// 24H2: version 5, V4 with another 8 bytes on the end. The kernel refuses anything below 5
+// (BgpFwLibraryInitialize, STATUS_REVISION_MISMATCH).
+typedef struct {
+    BOOT_GRAPHICS_CONTEXT_V4 v4;
+    uint32_t unk24;
+    uint32_t unk25;
+} BOOT_GRAPHICS_CONTEXT_V5;
+
+#ifdef _WIN64
+static_assert(sizeof(BOOT_GRAPHICS_CONTEXT_V5) == 0x1a8, "BOOT_GRAPHICS_CONTEXT_V5 has incorrect size.");
+#endif
