@@ -16,15 +16,17 @@
  * along with Quibble.  If not, see <http://www.gnu.org/licenses/>. */
 
 /* Unlocking BitLocker volumes (Windows 7 and later, i.e. version 2 metadata)
- * with a recovery password. The on-disk format is described in libbde's
- * "BitLocker Drive Encryption (BDE) format" document. The key ring which
- * passes the volume master key on to fvevol.sys is undocumented; its format
- * here was worked out from fvevol.sys and winload.efi. */
+ * with the TPM or a recovery password. The on-disk format is described in
+ * libbde's "BitLocker Drive Encryption (BDE) format" document, apart from the
+ * TPM protectors (see tpm.cpp). The key ring which passes the volume master
+ * key on to fvevol.sys is undocumented; its format here was worked out from
+ * fvevol.sys and winload.efi. */
 
 #include <string.h>
 #include <efi.h>
 #include "bitlocker.h"
 #include "crypto.h"
+#include "tpm.h"
 #include "misc.h"
 #include "x86.h" // page_count
 #include "print.h"
@@ -38,8 +40,10 @@
 #define FVE_VALUE_KEY                   0x0001
 #define FVE_VALUE_STRETCH_KEY           0x0003
 #define FVE_VALUE_AES_CCM_KEY           0x0005
+#define FVE_VALUE_TPM_KEY               0x0006
 #define FVE_VALUE_VMK                   0x0008
 
+#define FVE_PROTECTION_TPM              0x0100
 #define FVE_PROTECTION_RECOVERY_PASSWORD 0x0800
 
 #define FVE_METHOD_AES_128_CBC          0x8002
@@ -451,6 +455,52 @@ static EFI_STATUS install_child(EFI_BOOT_SERVICES* bs, bitlocker_volume* vol, EF
     return EFI_SUCCESS;
 }
 
+/* Take the VMK from a decrypted or unsealed key entry: size, role, value type,
+ * version, method, key. */
+static bool take_vmk(bitlocker_volume* vol, const uint8_t* plain, size_t len, uint8_t* vmk) {
+    if (len < sizeof(vol->vmk_datum) || plain[4] != FVE_VALUE_KEY || *(uint16_t*)plain != sizeof(vol->vmk_datum))
+        return false;
+
+    memcpy(vol->vmk_datum, plain, sizeof(vol->vmk_datum));
+    memcpy(vmk, plain + 12, 32);
+
+    return true;
+}
+
+// try the volume's TPM-only protectors
+static bool unlock_with_tpm(EFI_BOOT_SERVICES* bs, bitlocker_volume* vol, const uint8_t* entries,
+                            size_t entries_len, uint8_t* vmk) {
+    bool have_vmk = false;
+
+    for (auto e = next_entry(entries, entries_len, nullptr); e && !have_vmk; e = next_entry(entries, entries_len, e)) {
+        auto data = (const uint8_t*)(e + 1);
+        size_t data_len = e->size - sizeof(fve_entry);
+
+        if (e->type != FVE_ENTRY_VMK || e->value_type != FVE_VALUE_VMK || data_len < 28)
+            continue;
+
+        if (*(uint16_t*)(data + 26) != FVE_PROTECTION_TPM)
+            continue;
+
+        for (auto p = next_entry(data + 28, data_len - 28, nullptr); p && !have_vmk; p = next_entry(data + 28, data_len - 28, p)) {
+            uint8_t plain[128];
+            size_t len = sizeof(plain);
+
+            if (p->value_type != FVE_VALUE_TPM_KEY)
+                continue;
+
+            print_string("Unlocking BitLocker volume with the TPM" ELLIPSIS "\n");
+
+            if (!EFI_ERROR(tpm_unseal_bitlocker(bs, (const uint8_t*)(p + 1), p->size - sizeof(fve_entry), plain, &len)))
+                have_vmk = take_vmk(vol, plain, len, vmk);
+
+            memset(plain, 0, sizeof(plain));
+        }
+    }
+
+    return have_vmk;
+}
+
 static EFI_STATUS read_metadata(EFI_BOOT_SERVICES* bs, EFI_BLOCK_IO_PROTOCOL* io, uint64_t offset, uint8_t* buf) {
     EFI_STATUS Status;
     auto bh = (fve_block_header*)buf;
@@ -531,6 +581,8 @@ EFI_STATUS bitlocker_unlock(EFI_BOOT_SERVICES* bs, block_device* bd, const char*
     memset(vol, 0, sizeof(bitlocker_volume));
     memcpy(&vol->metadata_header, mh, sizeof(fve_metadata_header));
 
+    have_vmk = unlock_with_tpm(bs, vol, entries, entries_len, vmk);
+
     for (unsigned int attempt = 0; attempt < 3 && !have_vmk; attempt++) {
         uint16_t words[8];
 
@@ -576,12 +628,7 @@ EFI_STATUS bitlocker_unlock(EFI_BOOT_SERVICES* bs, block_device* bd, const char*
             len = decrypt_key(key, ccm, plain, sizeof(plain));
             memset(key, 0, sizeof(key));
 
-            // the result is itself a key entry: size, role, value type, version, method, key
-            if (len >= sizeof(vol->vmk_datum) && plain[4] == FVE_VALUE_KEY && *(uint16_t*)plain == sizeof(vol->vmk_datum)) {
-                memcpy(vol->vmk_datum, plain, sizeof(vol->vmk_datum));
-                memcpy(vmk, plain + 12, sizeof(vmk));
-                have_vmk = true;
-            }
+            have_vmk = take_vmk(vol, plain, len, vmk);
         }
 
         if (!have_vmk) {

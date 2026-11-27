@@ -31,6 +31,7 @@
 #include "x86.h"
 #include "arm64.h"
 #include "bitlocker.h"
+#include "tpm.h"
 #include "tinymt32.h"
 #include "quibbleproto.h"
 #include "print.h"
@@ -3965,6 +3966,10 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
 
     store_va = (loader_store*)va;
     va = (uint8_t*)va + (page_count(sizeof(loader_store)) * EFI_PAGE_SIZE);
+
+    /* Like bootmgr, extend PCR 11 now we're done with BitLocker, so that the TPM
+     * won't unseal its keys again this boot. */
+    tpm_cap_bitlocker_pcr(bs);
 
     std::visit([&](auto&& b) {
         Status = generate_images_list(bs, &images, b->LoadOrderListHead, &va, &mappings);

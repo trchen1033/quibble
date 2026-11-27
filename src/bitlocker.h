@@ -23,10 +23,10 @@
 // Is the partition at this device path a BitLocker volume?
 bool bitlocker_is_encrypted(EFI_BOOT_SERVICES* bs, EFI_DEVICE_PATH_PROTOCOL* device_path);
 
-/* Unlock a BitLocker volume with a recovery password, prompting for it if
- * recovery_password is NULL. On success a decrypted block device is
- * installed as a child of the partition, and bd->device_path is changed to
- * point to it. */
+/* Unlock a BitLocker volume with the TPM, or failing that with a recovery
+ * password, prompting for it if recovery_password is NULL. On success a
+ * decrypted block device is installed as a child of the partition, and
+ * bd->device_path is changed to point to it. */
 EFI_STATUS bitlocker_unlock(EFI_BOOT_SERVICES* bs, block_device* bd, const char* recovery_password);
 
 /* Build the key ring which passes the volume master keys of the unlocked

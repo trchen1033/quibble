@@ -37,6 +37,7 @@ set(SRC_FILES src/apiset.cpp
     src/serial.cpp
     src/crypto.cpp
     src/bitlocker.cpp
+    src/tpm.cpp
     src/font.s)
 
 if(MSVC)
