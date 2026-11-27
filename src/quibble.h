@@ -78,6 +78,9 @@ typedef struct {
     BOOT_DRIVER_LIST_ENTRY* bdle;
     unsigned int order;
     bool no_reloc;
+    uint32_t dll_init_phase; // DllInitializePhase of KLDR_DATA_TABLE_ENTRY
+    unsigned int num_imports;
+    void* imports[64]; // image*
     LIST_ENTRY list_entry;
 } image;
 

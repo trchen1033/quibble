@@ -194,6 +194,8 @@ EFI_STATUS add_image(EFI_BOOT_SERVICES* bs, LIST_ENTRY* images, const wchar_t* n
     img->bdle = bdle;
     img->order = order;
     img->no_reloc = no_reloc;
+    img->dll_init_phase = 0;
+    img->num_imports = 0;
 
     return EFI_SUCCESS;
 }
@@ -2413,8 +2415,10 @@ static void add_loader_entry(image* img, LIST_ENTRY& load_order_list_head, void*
     dte->EntryProcessed = 1;
     dte->LoadCount = 1;
 
-    if (dll)
+    if (dll) {
         dte->Flags |= LDRP_DRIVER_DEPENDENT_DLL;
+        dte->DllInitializePhase = img->dll_init_phase;
+    }
 
     if (img->img->GetDllCharacteristics(img->img) & IMAGE_DLLCHARACTERISTICS_FORCE_INTEGRITY)
         dte->Flags |= LDRP_IMAGE_INTEGRITY_FORCED;
@@ -3832,6 +3836,19 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
     if (EFI_ERROR(Status))
         drivers_dir = NULL;
 
+    // drivers on the core drivers list have their DLLs initialized before them
+    for (le = images.Flink; le != &images; le = le->Flink) {
+        image* img = _CR(le, image, list_entry);
+
+        if (!img->bdle)
+            continue;
+
+        for (LIST_ENTRY* le2 = core_drivers.Flink; le2 != &core_drivers; le2 = le2->Flink) {
+            if (le2 == &img->bdle->Link)
+                img->dll_init_phase = 1;
+        }
+    }
+
     le = images.Flink;
     while (le != &images) {
         image* img = _CR(le, image, list_entry);
@@ -3992,6 +4009,9 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
                                 if (img2->order >= img->order)
                                     img2->order = img->order == 0 ? 0 : img->order - 1;
 
+                                if (img->num_imports < sizeof(img->imports) / sizeof(img->imports[0]))
+                                    img->imports[img->num_imports++] = img2;
+
                                 break;
                             }
 
@@ -4002,6 +4022,8 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
                             Status = add_image(bs, &images, s, LoaderSystemCode, img->dir, true, NULL, img->order == 0 ? 0 : img->order - 1, no_reloc);
                             if (EFI_ERROR(Status))
                                 print_error("add_image", Status);
+                            else if (img->num_imports < sizeof(img->imports) / sizeof(img->imports[0]))
+                                img->imports[img->num_imports++] = _CR(images.Blink, image, list_entry);
                         }
                     }
                 }
@@ -4016,6 +4038,33 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
 
     if (drivers_dir)
         drivers_dir->Close(drivers_dir);
+
+    /* Pass the phase on to the DLLs the core drivers depend on: 1 = initialized before the core drivers,
+     * 2 = before the core extensions (which we don't separate out), 0 = before the other boot drivers.
+     * Only one bit is set, as the kernel would otherwise call DllInitialize twice. */
+    if (build >= WIN11_BUILD_21H2) {
+        bool changed;
+
+        do {
+            changed = false;
+
+            for (le = images.Flink; le != &images; le = le->Flink) {
+                image* img = _CR(le, image, list_entry);
+
+                if (img->dll_init_phase == 0)
+                    continue;
+
+                for (unsigned int i = 0; i < img->num_imports; i++) {
+                    image* img2 = (image*)img->imports[i];
+
+                    if (img2->dll && (img2->dll_init_phase == 0 || img2->dll_init_phase > img->dll_init_phase)) {
+                        img2->dll_init_phase = img->dll_init_phase;
+                        changed = true;
+                    }
+                }
+            }
+        } while (changed);
+    }
 
     if (IsListEmpty(&images)) {
         print_string("Error - no images loaded.\n");
