@@ -446,6 +446,7 @@ static void get_boot_identifier(EFI_BOOT_SERVICES* bs, EFI_REGISTRY_PROTOCOL* re
 }
 
 static EFI_GUID boot_identifier;
+static EFI_GUID hardware_config_id;
 
 template<typename T>
 static EFI_STATUS initialize_loader_block(EFI_BOOT_SERVICES* bs, loader_store* store, T& loader_block, char* options, char* path,
@@ -800,6 +801,10 @@ static EFI_STATUS initialize_extension_block(loader_store* store, T& extblock, u
 
     if constexpr (requires { T::BootIdentifier; })
         memcpy(&extblock.BootIdentifier, &boot_identifier, sizeof(EFI_GUID));
+
+    // the kernel uses this to pick the HardwareConfig subkey, and makes a new one if it's zero
+    if constexpr (requires { T::HardwareConfigurationId; })
+        memcpy(&extblock.HardwareConfigurationId, &hardware_config_id, sizeof(EFI_GUID));
 
     if constexpr (requires { T::DbgRtcBootTime; })
         extblock.DbgRtcBootTime = 1;
@@ -2168,6 +2173,122 @@ static EFI_STATUS load_errata_inf(EFI_BOOT_SERVICES* bs, EFI_REGISTRY_HIVE* hive
     return Status;
 }
 
+/* Get string number idx of the SMBIOS structure at hdr. */
+static const char* smbios_string(const uint8_t* hdr, uint8_t idx) {
+    const char* str = (const char*)hdr + hdr[1];
+
+    if (idx == 0)
+        return "";
+
+    while (--idx > 0) {
+        if (*str == 0)
+            return "";
+
+        str += strlen(str) + 1;
+    }
+
+    return str;
+}
+
+/* Find the SMBIOS BIOS information structure (type 0). */
+static const uint8_t* find_smbios_bios_info() {
+    EFI_GUID smbios3_guid = { 0xf2fd1544, 0x9794, 0x4a2c, { 0x99, 0x2e, 0xe5, 0xbb, 0xcf, 0x20, 0xe3, 0x94 } };
+    EFI_GUID smbios_guid = { 0xeb9d2d31, 0x2d88, 0x11d3, { 0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d } };
+    const uint8_t* table = nullptr;
+    size_t table_len = 0;
+
+    for (unsigned int i = 0; i < systable->NumberOfTableEntries; i++) {
+        const uint8_t* ep = (const uint8_t*)systable->ConfigurationTable[i].VendorTable;
+
+        if (!memcmp(&systable->ConfigurationTable[i].VendorGuid, &smbios3_guid, sizeof(EFI_GUID)) &&
+            !memcmp(ep, "_SM3_", 5)) {
+            table = (const uint8_t*)(uintptr_t)*(uint64_t*)(ep + 0x10);
+            table_len = *(uint32_t*)(ep + 0xc);
+            break;
+        } else if (!memcmp(&systable->ConfigurationTable[i].VendorGuid, &smbios_guid, sizeof(EFI_GUID)) &&
+                   !memcmp(ep, "_SM_", 4)) {
+            table = (const uint8_t*)(uintptr_t)*(uint32_t*)(ep + 0x18);
+            table_len = *(uint16_t*)(ep + 0x16);
+        }
+    }
+
+    if (!table)
+        return nullptr;
+
+    for (const uint8_t* hdr = table; hdr + 4 <= table + table_len; ) {
+        const uint8_t* end;
+
+        if (hdr[0] == 0)
+            return hdr;
+
+        if (hdr[0] == 127) // end of table
+            break;
+
+        // skip formatted area and the strings, which end with a double NUL
+        end = hdr + hdr[1];
+        while (end + 1 < table + table_len && (end[0] != 0 || end[1] != 0)) {
+            end++;
+        }
+
+        hdr = end + 2;
+    }
+
+    return nullptr;
+}
+
+static bool reg_string_matches(EFI_REGISTRY_HIVE* hive, HKEY key, const wchar_t* name, const char* s) {
+    wchar_t value[256];
+    uint32_t length = sizeof(value), type;
+    unsigned int i;
+
+    if (EFI_ERROR(hive->QueryValue(hive, key, name, value, &length, &type)) || type != REG_SZ)
+        return false;
+
+    for (i = 0; i < length / sizeof(wchar_t) && value[i] != 0; i++) {
+        if (s[i] == 0 || value[i] != (wchar_t)(uint8_t)s[i])
+            return false;
+    }
+
+    return s[i] == 0;
+}
+
+/* Windows keeps a HardwareConfig subkey for each machine it has booted on, which decides e.g.
+ * which StartOverride value applies. Find the one for this machine by its BIOS details, like
+ * winload does, and return its Id - or -1 if there isn't one. */
+static int32_t find_hardware_config(EFI_REGISTRY_HIVE* hive, HKEY hwconfig_key) {
+    const uint8_t* bios = find_smbios_bios_info();
+
+    if (!bios)
+        return -1;
+
+    for (unsigned int i = 0; ; i++) {
+        wchar_t name[64];
+        HKEY key;
+        uint32_t id, length = sizeof(id), type;
+
+        if (EFI_ERROR(hive->EnumKeys(hive, hwconfig_key, i, name, sizeof(name) / sizeof(wchar_t))))
+            break;
+
+        if (EFI_ERROR(hive->FindKey(hive, hwconfig_key, name, &key)))
+            continue;
+
+        if (!reg_string_matches(hive, key, L"BIOSVendor", smbios_string(bios, bios[4])) ||
+            !reg_string_matches(hive, key, L"BIOSVersion", smbios_string(bios, bios[5])) ||
+            !reg_string_matches(hive, key, L"BIOSReleaseDate", smbios_string(bios, bios[8])))
+            continue;
+
+        if (EFI_ERROR(hive->QueryValue(hive, key, L"Id", &id, &length, &type)) || type != REG_DWORD)
+            continue;
+
+        if (!parse_guid(name, &hardware_config_id))
+            continue;
+
+        return (int32_t)id;
+    }
+
+    return -1;
+}
+
 static EFI_STATUS load_registry(EFI_BOOT_SERVICES* bs, EFI_FILE_HANDLE system32, EFI_REGISTRY_PROTOCOL* reg,
                                 void** data, uint32_t* size, LIST_ENTRY* images, LIST_ENTRY* drivers, LIST_ENTRY* mappings,
                                 void** va, uint16_t version, uint16_t build, EFI_FILE_HANDLE windir, LIST_ENTRY* core_drivers,
@@ -2258,29 +2379,30 @@ static EFI_STATUS load_registry(EFI_BOOT_SERVICES* bs, EFI_FILE_HANDLE system32,
 
         length = sizeof(hwconfig);
 
-        // FIXME - should be identifying based on BIOS version etc.?
+        hwconfig = find_hardware_config(hive, key);
+
         // FIXME - looks like we should be creating a random GUID if no BIOS match
 
-        Status = hive->QueryValue(hive, key, L"LastId", &hwconfig, &length, &type);
-        if (EFI_ERROR(Status)) {
-            print_error("hive->QueryValue", Status);
-            goto end;
+        if (hwconfig == -1) {
+            Status = hive->QueryValue(hive, key, L"LastId", &hwconfig, &length, &type);
+            if (EFI_ERROR(Status)) {
+                print_error("hive->QueryValue", Status);
+                goto end;
+            }
+
+            if (type != REG_DWORD) {
+                char s[255], *p;
+
+                p = stpcpy(s, "HardwareConfig\\LastId value type was ");
+                p = hex_to_str(p, type);
+                p = stpcpy(p, ", expected DWORD.\n");
+
+                print_string(s);
+
+                Status = EFI_INVALID_PARAMETER;
+                goto end;
+            }
         }
-
-        if (type != REG_DWORD) {
-            char s[255], *p;
-
-            p = stpcpy(s, "HardwareConfig\\LastId value type was ");
-            p = hex_to_str(p, type);
-            p = stpcpy(p, ", expected DWORD.\n");
-
-            print_string(s);
-
-            Status = EFI_INVALID_PARAMETER;
-            goto end;
-        }
-
-        // FIXME - also grab GUID, and put into loader block?
     }
 
     Status = load_drivers(bs, hive, ccs, images, drivers, mappings, va, version >= _WIN32_WINNT_WIN8 ? core_drivers : NULL,
