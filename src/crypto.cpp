@@ -442,3 +442,42 @@ void sha256(const void* data, size_t len, uint8_t* digest) {
     sha256_update(&ctx, data, len);
     sha256_final(&ctx, digest);
 }
+
+// HMAC-SHA256 (RFC 2104) over the concatenation of count buffers
+void hmac_sha256(const void* key, size_t key_len, const void* const* data, const size_t* lens,
+                 unsigned int count, uint8_t* digest) {
+    uint8_t k[64], pad[64], inner[SHA256_DIGEST_SIZE];
+    sha256_ctx ctx;
+
+    memset(k, 0, sizeof(k));
+
+    if (key_len > sizeof(k))
+        sha256(key, key_len, k);
+    else
+        memcpy(k, key, key_len);
+
+    for (unsigned int i = 0; i < sizeof(pad); i++) {
+        pad[i] = k[i] ^ 0x36;
+    }
+
+    sha256_init(&ctx);
+    sha256_update(&ctx, pad, sizeof(pad));
+
+    for (unsigned int i = 0; i < count; i++) {
+        sha256_update(&ctx, data[i], lens[i]);
+    }
+
+    sha256_final(&ctx, inner);
+
+    for (unsigned int i = 0; i < sizeof(pad); i++) {
+        pad[i] = k[i] ^ 0x5c;
+    }
+
+    sha256_init(&ctx);
+    sha256_update(&ctx, pad, sizeof(pad));
+    sha256_update(&ctx, inner, sizeof(inner));
+    sha256_final(&ctx, digest);
+
+    memset(k, 0, sizeof(k));
+    memset(pad, 0, sizeof(pad));
+}

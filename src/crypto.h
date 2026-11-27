@@ -56,3 +56,7 @@ void sha256_init(sha256_ctx* ctx);
 void sha256_update(sha256_ctx* ctx, const void* data, size_t len);
 void sha256_final(sha256_ctx* ctx, uint8_t* digest);
 void sha256(const void* data, size_t len, uint8_t* digest);
+
+// HMAC-SHA256 of the concatenation of count buffers
+void hmac_sha256(const void* key, size_t key_len, const void* const* data, const size_t* lens,
+                 unsigned int count, uint8_t* digest);
