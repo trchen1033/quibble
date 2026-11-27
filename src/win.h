@@ -76,7 +76,7 @@
 #define SELFMAP                 0xfffff68000000000
 #define KI_USER_SHARED_DATA     0xfffff78000000000
 #define PCR_PAGES               0xa // sizeof(KPCR) is 0x9100 as of 21H2
-#define PCR_PAGES_WIN11         PCR_PAGES
+#define PCR_PAGES_WIN11         0xb // 0xa980 bytes as of 24H2
 #endif
 
 #define _WIN32_WINNT_NT4                    0x0400
@@ -3824,6 +3824,7 @@ static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_22H2, HalSoftRebootDatab
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_22H2, KernelLargeStackSize) == 0xf14, "LOADER_PARAMETER_EXTENSION_WIN11_22H2 KernelLargeStackSize");
 static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_22H2, PerformanceDataFrequency) == 0xf18, "LOADER_PARAMETER_EXTENSION_WIN11_22H2 PerformanceDataFrequency");
 
+#ifdef __x86_64__
 // Windows 11 24H2 / 25H2 (builds 26100 and up). The first 0xf20 bytes are the same as 22H2, checked against
 // the offsets of _LOADER_PARAMETER_EXTENSION in the 25H2 kernel. What follows is new, and not filled in by us:
 // DriverProxyReserveSize, FunctionOverrideCapabilityMask, FunctionOverrideOptinCapabilities, PrmFwHandlerTable,
@@ -3837,6 +3838,223 @@ struct LOADER_PARAMETER_EXTENSION_WIN11_24H2 : LOADER_PARAMETER_EXTENSION_WIN11_
 #pragma pack(pop)
 
 static_assert(sizeof(LOADER_PARAMETER_EXTENSION_WIN11_24H2) == 0x1130, "LOADER_PARAMETER_EXTENSION_WIN11_24H2 has incorrect size.");
+#elif defined(__aarch64__)
+typedef struct {
+    void* LegacyPte;
+    uint64_t Pfn;
+    uint32_t MemoryType; // TYPE_OF_MEMORY
+    uint64_t BasePage;
+    uint64_t PageCount;
+} OSLOADER_PAGE_TABLE_LOG;
+
+typedef struct {
+    int64_t BootStlCreationTime;
+    uint32_t HiberrsmMinSvn;
+} LOADER_BOOT_APPLICATION_SVN_INFORMATION;
+
+// from ntkrnlmp.pdb for Windows 11 build 26300 arm64
+typedef struct {
+    uint32_t Size;
+    PROFILE_PARAMETER_BLOCK Profile;
+    void* EmInfFileImage;
+    uint32_t EmInfFileSize;
+    void* TriageDumpBlock;
+    HEADLESS_LOADER_BLOCK* HeadlessLoaderBlock;
+    SMBIOS3_TABLE_HEADER* SMBiosEPSHeader;
+    void* DrvDBImage;
+    uintptr_t DrvDBSize;
+    void* DrvDBPatchImage;
+    uint32_t DrvDBPatchSize;
+    NETWORK_LOADER_BLOCK* NetworkLoaderBlock;
+    LIST_ENTRY FirmwareDescriptorListHead;
+    void* AcpiTable;
+    uint32_t AcpiTableSize;
+    struct {
+        uint32_t LastBootSucceeded : 1;
+        uint32_t LastBootShutdown : 1;
+        uint32_t IumPersistentDatabaseEnabled : 1;
+        uint32_t BootDebuggerActive : 1;
+        uint32_t StrongCodeGuarantees : 1;
+        uint32_t HardStrongCodeGuarantees : 1;
+        uint32_t SidSharingDisabled : 1;
+        uint32_t TpmInitialized : 1;
+        uint32_t VsmConfigured : 1;
+        uint32_t IumEnabled : 1;
+        uint32_t IsSmbboot : 1;
+        uint32_t BootLogEnabled : 1;
+        uint32_t DriverVerifierEnabled : 1;
+        uint32_t SuppressMonitorX : 1;
+        uint32_t KernelCetEnabled : 1;
+        uint32_t SuppressSmap : 1;
+        uint32_t PointerAuthKernelIpEnabled : 1;
+        uint32_t SplitLargeNumaNodes : 1;
+        uint32_t KernelCetAuditModeEnabled : 1;
+        uint32_t VerboseSELEnabled : 1;
+        uint32_t EarlyCrashDumpEnabled : 1;
+        uint32_t FeatureSimulations : 6;
+        uint32_t MicrocodeSelfHosting : 1;
+        uint32_t XhciLegacyHandoffSkip : 1;
+        uint32_t DisableInsiderOptInHVCI : 1;
+        uint32_t MicrocodeMinVerSupported : 1;
+        uint32_t GpuIommuEnabled : 1;
+    };
+    LOADER_PERFORMANCE_DATA_1903 LoaderPerformanceData;
+    LIST_ENTRY BootApplicationPersistentData;
+    void* WmdTestResult;
+    GUID BootIdentifier;
+    uint32_t Reserved1;
+    void* DumpHeader;
+    void* BgContext;
+    void* NumaLocalityInfo;
+    void* NumaGroupAssignment;
+    LIST_ENTRY AttachedHives;
+    uint32_t MemoryCachingRequirementsCount;
+    void* MemoryCachingRequirements;
+    BOOT_ENTROPY_LDR_RESULT_WIN1809 BootEntropyResult;
+    uint64_t ProcessorCounterFrequency;
+    LOADER_PARAMETER_HYPERVISOR_EXTENSION_1809 HypervisorExtension;
+    GUID HardwareConfigurationId;
+    LIST_ENTRY HalExtensionModuleList;
+    LIST_ENTRY PrmUpdateModuleList;
+    LIST_ENTRY PrmFirmwareModuleList;
+    int64_t SystemTime;
+    uint64_t TimeStampAtSystemTimeRead;
+    union {
+        uint64_t BootFlags;
+        struct {
+            uint64_t DbgMenuOsSelection : 1;
+            uint64_t DbgHiberBoot : 1;
+            uint64_t DbgSoftRestart : 1;
+            uint64_t DbgMeasuredLaunch : 1;
+        };
+    };
+    union {
+        uint64_t InternalBootFlags;
+        struct {
+            uint64_t DbgUtcBootTime : 1;
+            uint64_t DbgRtcBootTime : 1;
+            uint64_t DbgNoLegacyServices : 1;
+        };
+    };
+    void* WfsFPData;
+    uint32_t WfsFPDataSize;
+    LOADER_BUGCHECK_PARAMETERS BugcheckParameters;
+    void* ApiSetSchema;
+    uint32_t ApiSetSchemaSize;
+    LIST_ENTRY ApiSetSchemaExtensions;
+    UNICODE_STRING AcpiBiosVersion;
+    UNICODE_STRING SmbiosVersion;
+    UNICODE_STRING EfiVersion;
+    DEBUG_DEVICE_DESCRIPTOR* KdDebugDevice;
+    OFFLINE_CRASHDUMP_CONFIGURATION_TABLE_V2 OfflineCrashdumpConfigurationTable;
+    UNICODE_STRING ManufacturingProfile;
+    void* BbtBuffer;
+    uint64_t XsaveAllowedFeatures;
+    uint32_t XsaveFlags;
+    void* BootOptions;
+    uint32_t IumEnablement;
+    uint32_t IumPolicy;
+    int32_t IumStatus;
+    uint32_t BootId;
+    LOADER_PARAMETER_CI_EXTENSION* CodeIntegrityData;
+    uint32_t CodeIntegrityDataSize;
+    LOADER_HIVE_RECOVERY_INFO SystemHiveRecoveryInfo;
+    uint32_t SoftRestartCount;
+    int64_t SoftRestartTime;
+    void* HalVirtualAddress;
+    uint64_t HalNumberOfBytes;
+    LEAP_SECOND_DATA* LeapSecondData;
+    uint32_t MajorRelease;
+    uint32_t Reserved2;
+    char NtBuildLab[0xe0];
+    char NtBuildLabEx[0xe0];
+    LOADER_RESET_REASON ResetReason;
+    uint32_t MaxPciBusNumber;
+    uint32_t FeatureSettings;
+    uint32_t HotPatchReserveSize;
+    uint32_t RetpolineReserveSize; // KernelScpReserveSize
+    VSM_PERFORMANCE_DATA VsmPerformanceData;
+    NUMA_MEMORY_RANGE* NumaMemoryRanges;
+    uint32_t NumaMemoryRangeCount;
+    uint32_t IommuFaultPolicy;
+    LOADER_FEATURE_CONFIGURATION_INFORMATION FeatureConfigurationInformation;
+    ETW_BOOT_CONFIG EtwBootConfig;
+    BOOT_FIRMWARE_RAMDISK_INFO* FwRamdiskInfo;
+    void* IpmiHwContext;
+    uint64_t PointerAuthKernelIpKey[2];
+    int64_t Luid;
+    struct {
+        INSTALLED_MEMORY_RANGE* Ranges;
+        uint32_t RangeCount;
+    } InstalledMemory;
+    uint64_t HypervisorVendorIdentity;
+    union {
+        uint8_t AsUCHAR;
+        struct {
+            uint8_t ArchStartedInEl2 : 1;
+            uint8_t QcSlIsSupported : 1;
+        };
+    } VirtualizationFlags;
+    LIST_ENTRY HotPatchList;
+    void* BSPMicrocodeData;
+    uint32_t BSPMicrocodeDataSize;
+    struct {
+        GUID TargetVolume;
+        UNICODE_STRING* CimFiles;
+        uint32_t CimFilesCount;
+    } CimfsInformation;
+    int64_t HalSoftRebootDatabase;
+    uint32_t KasanEnabled : 1;
+    uint32_t InitialSystemPowerStatePresent : 1;
+    uint32_t Unused2 : 6;
+    uint32_t KasanFlags : 8;
+    uint32_t Unused3 : 16;
+    uint32_t KernelLargeStackSize;
+    uint64_t PerformanceDataFrequency;
+    uint32_t DriverProxyReserveSize;
+    void* FunctionOverrideCapabilityMask;
+    void* FunctionOverrideOptinCapabilities;
+    void* PrmFwHandlerTable;
+    uint32_t PrmFwHandlerCount;
+    uint64_t InitialSystemPowerState;
+    void* MicrocodeRecord;
+    uint32_t MicrocodeRecordSize;
+    void* OslRamdiskInfo;
+    struct {
+        void** Layers;
+        uint32_t LayersCount;
+    } CompositefsInformation;
+    void* FeatureConfigurationInformation2;
+    uint32_t PageTableLogCount;
+    OSLOADER_PAGE_TABLE_LOG PageTableLog[10];
+    uint64_t EntropyAccumulatorConfig;
+    LOADER_BOOT_APPLICATION_SVN_INFORMATION BootAppSvnInfo;
+} LOADER_PARAMETER_EXTENSION_WIN11_24H2;
+
+static_assert(sizeof(LOADER_PARAMETER_EXTENSION_WIN11_24H2) == 0x1108, "LOADER_PARAMETER_EXTENSION_WIN11_24H2 has incorrect size.");
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, LoaderPerformanceData) == 0x88);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, BootIdentifier) == 0x100);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, MemoryCachingRequirements) == 0x150);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, ProcessorCounterFrequency) == 0x9c0);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, PrmUpdateModuleList) == 0xa28);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, SystemTime) == 0xa48);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, BugcheckParameters) == 0xa78);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, KdDebugDevice) == 0xaf0);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, BootOptions) == 0xb40);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, SystemHiveRecoveryInfo) == 0xb64);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, MajorRelease) == 0xba0);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, ResetReason) == 0xd68);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, FeatureConfigurationInformation) == 0xdf8);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, EtwBootConfig) == 0xe40);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, HypervisorVendorIdentity) == 0xe90);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, HotPatchList) == 0xea0);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, HalSoftRebootDatabase) == 0xee0);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, KernelLargeStackSize) == 0xeec);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, DriverProxyReserveSize) == 0xef8);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, OslRamdiskInfo) == 0xf38);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, PageTableLog) == 0xf60);
+static_assert(offsetof(LOADER_PARAMETER_EXTENSION_WIN11_24H2, BootAppSvnInfo) == 0x10f8);
+#endif
 #endif
 
 typedef struct {
@@ -4515,8 +4733,12 @@ typedef struct {
     ARC_DISK_INFORMATION* ArcDiskInformation;
     void* Extension;
     union {
+#ifdef __aarch64__
+        uint64_t VirtualBias; // ARM_LOADER_BLOCK, 8 bytes on arm64 as of 24H2
+#else
         I386_LOADER_BLOCK I386;
         ARM_LOADER_BLOCK Arm;
+#endif
     } u;
     FIRMWARE_INFORMATION_LOADER_BLOCK_WIN81 FirmwareInformation;
     char* OsBootstatPathName;
@@ -4527,6 +4749,7 @@ typedef struct {
 
 #pragma pack(pop)
 
+#ifdef __x86_64__
 static_assert(sizeof(LOADER_PARAMETER_BLOCK_WIN11) == 0x170, "LOADER_PARAMETER_BLOCK_WIN11 has incorrect size.");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN11, OsMajorVersion) == 0x0, "LOADER_PARAMETER_BLOCK_WIN11 OsMajorVersion");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN11, OsMinorVersion) == 0x4, "LOADER_PARAMETER_BLOCK_WIN11 OsMinorVersion");
@@ -4562,6 +4785,14 @@ static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN11, OsBootstatPathName) == 0x14
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN11, ArcOSDataDeviceName) == 0x150, "LOADER_PARAMETER_BLOCK_WIN11 ArcOSDataDeviceName");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN11, ArcWindowsSysPartName) == 0x158, "LOADER_PARAMETER_BLOCK_WIN11 ArcWindowsSysPartName");
 static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN11, MemoryDescriptorTree) == 0x160, "LOADER_PARAMETER_BLOCK_WIN11 MemoryDescriptorTree");
+#elif defined(__aarch64__)
+// offsets from ntkrnlmp.pdb for Windows 11 build 26300 arm64
+static_assert(sizeof(LOADER_PARAMETER_BLOCK_WIN11) == 0x168, "LOADER_PARAMETER_BLOCK_WIN11 has incorrect size.");
+static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN11, Extension) == 0xf0, "LOADER_PARAMETER_BLOCK_WIN11 Extension");
+static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN11, FirmwareInformation) == 0x100, "LOADER_PARAMETER_BLOCK_WIN11 FirmwareInformation");
+static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN11, ArcWindowsSysPartName) == 0x150, "LOADER_PARAMETER_BLOCK_WIN11 ArcWindowsSysPartName");
+static_assert(offsetof(LOADER_PARAMETER_BLOCK_WIN11, MemoryDescriptorTree) == 0x158, "LOADER_PARAMETER_BLOCK_WIN11 MemoryDescriptorTree");
+#endif
 #endif
 
 typedef void (__stdcall* KERNEL_ENTRY_POINT)(void* LoaderBlock);

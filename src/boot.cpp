@@ -55,7 +55,7 @@ typedef struct {
         LOADER_PARAMETER_BLOCK_WIN8 loader_block_win8;
         LOADER_PARAMETER_BLOCK_WIN81 loader_block_win81;
         LOADER_PARAMETER_BLOCK_WIN10 loader_block_win10;
-#ifdef __x86_64__
+#ifdef _WIN64
         LOADER_PARAMETER_BLOCK_WIN11 loader_block_win11;
 #endif
     };
@@ -75,7 +75,7 @@ typedef struct {
         LOADER_PARAMETER_EXTENSION_WIN10_1903 extension_win10_1903;
         LOADER_PARAMETER_EXTENSION_WIN10_2004 extension_win10_2004;
         LOADER_PARAMETER_EXTENSION_WIN10_21H1 extension_win10_21H1;
-#ifdef __x86_64__
+#ifdef _WIN64
         LOADER_PARAMETER_EXTENSION_WIN11 extension_win11;
         LOADER_PARAMETER_EXTENSION_WIN11_22H2 extension_win11_22h2;
         LOADER_PARAMETER_EXTENSION_WIN11_24H2 extension_win11_24h2;
@@ -278,7 +278,7 @@ using loader_block_variant = std::variant<LOADER_PARAMETER_BLOCK_WS03*,
                                           LOADER_PARAMETER_BLOCK_WIN7*,
                                           LOADER_PARAMETER_BLOCK_WIN8*,
                                           LOADER_PARAMETER_BLOCK_WIN81*,
-#ifdef __x86_64__
+#ifdef _WIN64
                                           LOADER_PARAMETER_BLOCK_WIN11*,
 #endif
                                           LOADER_PARAMETER_BLOCK_WIN10*>;
@@ -295,7 +295,7 @@ static std::optional<loader_block_variant> find_loader_block(loader_store* store
     else if (version == _WIN32_WINNT_WINBLUE)
         return &store->loader_block_win81;
     else if (version == _WIN32_WINNT_WIN10) {
-#ifdef __x86_64__
+#ifdef _WIN64
         if (build >= WIN11_BUILD_21H2)
             return &store->loader_block_win11;
 #endif
@@ -598,7 +598,7 @@ using extension_block_variant = std::variant<LOADER_PARAMETER_EXTENSION_WS03*,
                                              LOADER_PARAMETER_EXTENSION_WIN10_1809*,
                                              LOADER_PARAMETER_EXTENSION_WIN10_1903*,
                                              LOADER_PARAMETER_EXTENSION_WIN10_2004*,
-#ifdef __x86_64__
+#ifdef _WIN64
                                              LOADER_PARAMETER_EXTENSION_WIN10_21H1*,
                                              LOADER_PARAMETER_EXTENSION_WIN11*,
                                              LOADER_PARAMETER_EXTENSION_WIN11_22H2*,
@@ -624,9 +624,16 @@ static std::optional<extension_block_variant> find_extension_block(loader_store*
     else if (version == _WIN32_WINNT_WINBLUE)
         return &store->extension_win81;
     else if (version == _WIN32_WINNT_WIN10) {
-#ifdef __x86_64__
+#ifdef _WIN64
         if (build >= WIN11_BUILD_24H2)
             return &store->extension_win11_24h2;
+#ifdef __aarch64__
+        else if (build >= WIN11_BUILD_21H2) {
+            // FIXME - the structures before 24H2 are only known for amd64
+            print_string("Unsupported Windows version.\n");
+            return std::nullopt;
+        }
+#endif
         else if (build >= WIN11_BUILD_22H2)
             return &store->extension_win11_22h2;
         else if (build >= WIN11_BUILD_21H2)

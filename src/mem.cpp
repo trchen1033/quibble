@@ -779,7 +779,7 @@ static EFI_STATUS allocate_mdl(EFI_BOOT_SERVICES* bs, LIST_ENTRY* mappings, void
     num_entries++;
 
     // allocate pages for list
-#ifdef __x86_64__
+#ifdef _WIN64
     if (win11_descriptors)
         pages = page_count(num_entries * sizeof(MEMORY_ALLOCATION_DESCRIPTOR_WIN11));
     else
@@ -1381,7 +1381,7 @@ EFI_STATUS enable_paging(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, LIST_EN
         return Status;
     }
 
-#ifdef __x86_64__
+#ifdef _WIN64
     if (mdl_tree) {
         // Windows 11 22H2 and later: the descriptors are bigger, but they are still passed as a list.
         // The tree (mdl_tree) is made by the kernel, so is left empty.
