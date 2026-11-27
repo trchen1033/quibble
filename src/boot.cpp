@@ -453,7 +453,8 @@ static EFI_GUID hardware_config_id;
 template<typename T>
 static EFI_STATUS initialize_loader_block(EFI_BOOT_SERVICES* bs, loader_store* store, T& loader_block, char* options, char* path,
                                           char* arc_name, void** va, LIST_ENTRY* mappings, LIST_ENTRY* drivers, EFI_HANDLE image_handle,
-                                          uint16_t version, uint16_t build, LIST_ENTRY* core_drivers) {
+                                          uint16_t version, uint16_t build, LIST_ENTRY* core_drivers,
+                                          LIST_ENTRY* core_ext_drivers) {
     EFI_STATUS Status;
     char* str;
     unsigned int pathlen;
@@ -505,6 +506,13 @@ static EFI_STATUS initialize_loader_block(EFI_BOOT_SERVICES* bs, loader_store* s
 
     if constexpr (requires { T::CoreExtensionsDriverListHead; }) {
         InitializeListHead(&loader_block.CoreExtensionsDriverListHead);
+
+        if (!IsListEmpty(core_ext_drivers)) {
+            loader_block.CoreExtensionsDriverListHead.Flink = core_ext_drivers->Flink;
+            loader_block.CoreExtensionsDriverListHead.Blink = core_ext_drivers->Blink;
+            loader_block.CoreExtensionsDriverListHead.Flink->Blink = &loader_block.CoreExtensionsDriverListHead;
+            loader_block.CoreExtensionsDriverListHead.Blink->Flink = &loader_block.CoreExtensionsDriverListHead;
+        }
     }
 
     if constexpr (requires { T::TpmCoreDriverListHead; }) {
@@ -940,7 +948,7 @@ static void fix_loader_block_mapping(loader_store* store, void* va, T& loader_bl
         fix_list_mapping(&loader_block.EarlyLaunchListHead, mappings);
 
     if constexpr (requires { T::CoreExtensionsDriverListHead; })
-        fix_list_mapping(&loader_block.CoreExtensionsDriverListHead, mappings);
+        fix_driver_list_mapping(&loader_block.CoreExtensionsDriverListHead, mappings);
 
     if constexpr (requires { T::TpmCoreDriverListHead; })
         fix_list_mapping(&loader_block.TpmCoreDriverListHead, mappings);
@@ -1667,8 +1675,24 @@ static EFI_STATUS load_nls(EFI_BOOT_SERVICES* bs, EFI_FILE_HANDLE system32, EFI_
     return EFI_SUCCESS;
 }
 
+/* From 24H2 winload picks the core drivers by service name rather than by group, and initializes
+ * them in this order (OslGetBootDrivers). WDF01000 has to be up before the core extensions. */
+static const wchar_t* const core_drivers_24h2[] = {
+    L"VERIFIEREXT", L"WDF01000", L"PRM", L"ACPIEX", L"CNG", L"MSSECCORE", L"SGRMAGENT", L"LXSS"
+};
+
+static int core_driver_index_24h2(const wchar_t* name) {
+    for (unsigned int i = 0; i < sizeof(core_drivers_24h2) / sizeof(core_drivers_24h2[0]); i++) {
+        if (!wcsicmp(name, core_drivers_24h2[i]))
+            return (int)i;
+    }
+
+    return -1;
+}
+
 static EFI_STATUS load_drivers(EFI_BOOT_SERVICES* bs, EFI_REGISTRY_HIVE* hive, HKEY ccs, LIST_ENTRY* images, LIST_ENTRY* boot_drivers,
-                               LIST_ENTRY* mappings, void** va, LIST_ENTRY* core_drivers, int32_t hwconfig, const wchar_t* fs_driver) {
+                               LIST_ENTRY* mappings, void** va, LIST_ENTRY* core_drivers, LIST_ENTRY* core_ext_drivers,
+                               int32_t hwconfig, const wchar_t* fs_driver) {
     EFI_STATUS Status;
     HKEY services, sgokey;
     wchar_t name[255], group[255], *sgo;
@@ -2053,7 +2077,31 @@ static EFI_STATUS load_drivers(EFI_BOOT_SERVICES* bs, EFI_REGISTRY_HIVE* hive, H
 
             bdle->LdrEntry = NULL;
 
-            if (core_drivers && d->group && !wcsicmp(d->group, L"Core")) {
+            if (core_ext_drivers) { // 24H2 on
+                int idx = core_driver_index_24h2(d->name);
+
+                if (idx != -1) {
+                    LIST_ENTRY* le2 = core_drivers->Flink;
+
+                    // keep the list in the order of core_drivers_24h2
+                    while (le2 != core_drivers) {
+                        auto bdle2 = _CR(le2, BOOT_DRIVER_LIST_ENTRY, Link);
+                        const wchar_t* name2 = bdle2->RegistryPath.Buffer + (sizeof(reg_prefix) / sizeof(wchar_t)) - 1;
+
+                        if (core_driver_index_24h2(name2) > idx)
+                            break;
+
+                        le2 = le2->Flink;
+                    }
+
+                    InsertTailList(le2, &bdle->Link); // i.e. before le2
+                } else if (d->group && (!wcsicmp(d->group, L"Core Platform Extensions") ||
+                                        !wcsicmp(d->group, L"Core Security Extensions"))) {
+                    // like winload's OslFilterCoreExtensions
+                    InsertTailList(core_ext_drivers, &bdle->Link);
+                } else
+                    InsertTailList(boot_drivers, &bdle->Link);
+            } else if (core_drivers && d->group && !wcsicmp(d->group, L"Core")) {
                 InsertTailList(core_drivers, &bdle->Link);
             } else {
                 InsertTailList(boot_drivers, &bdle->Link);
@@ -2299,7 +2347,7 @@ static int32_t find_hardware_config(EFI_REGISTRY_HIVE* hive, HKEY hwconfig_key) 
 static EFI_STATUS load_registry(EFI_BOOT_SERVICES* bs, EFI_FILE_HANDLE system32, EFI_REGISTRY_PROTOCOL* reg,
                                 void** data, uint32_t* size, LIST_ENTRY* images, LIST_ENTRY* drivers, LIST_ENTRY* mappings,
                                 void** va, uint16_t version, uint16_t build, EFI_FILE_HANDLE windir, LIST_ENTRY* core_drivers,
-                                wchar_t* fs_driver) {
+                                LIST_ENTRY* core_ext_drivers, wchar_t* fs_driver) {
     EFI_STATUS Status;
     EFI_FILE_HANDLE file = NULL;
     EFI_REGISTRY_HIVE* hive;
@@ -2425,7 +2473,7 @@ static EFI_STATUS load_registry(EFI_BOOT_SERVICES* bs, EFI_FILE_HANDLE system32,
     }
 
     Status = load_drivers(bs, hive, ccs, images, drivers, mappings, va, version >= _WIN32_WINNT_WIN8 ? core_drivers : NULL,
-                          hwconfig, fs_driver);
+                          build >= WIN11_BUILD_24H2 ? core_ext_drivers : NULL, hwconfig, fs_driver);
     if (EFI_ERROR(Status)) {
         print_error("load_drivers", Status);
         goto end;
@@ -3764,6 +3812,7 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
     uint32_t reg_size;
     LIST_ENTRY drivers;
     LIST_ENTRY core_drivers;
+    LIST_ENTRY core_ext_drivers;
     uint32_t version_ms, version_ls;
     uint16_t version;
     uint16_t build, revision;
@@ -3882,6 +3931,7 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
 
     InitializeListHead(&drivers);
     InitializeListHead(&core_drivers);
+    InitializeListHead(&core_ext_drivers);
 
 #ifdef _X86_
     // load kernel at 81800000, to match Windows
@@ -3940,7 +3990,7 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
 
 
     Status = load_registry(bs, system32, reg, &registry, &reg_size, &images, &drivers, &mappings, &va, version, build,
-                           windir, &core_drivers, fs_driver);
+                           windir, &core_drivers, &core_ext_drivers, fs_driver);
     if (EFI_ERROR(Status)) {
         print_error("load_registry", Status);
         goto end;
@@ -3977,7 +4027,7 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
     if (EFI_ERROR(Status))
         drivers_dir = NULL;
 
-    // drivers on the core drivers list have their DLLs initialized before them
+    // drivers on the core and core extensions lists have their DLLs initialized before them
     for (le = images.Flink; le != &images; le = le->Flink) {
         image* img = _CR(le, image, list_entry);
 
@@ -3987,6 +4037,11 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
         for (LIST_ENTRY* le2 = core_drivers.Flink; le2 != &core_drivers; le2 = le2->Flink) {
             if (le2 == &img->bdle->Link)
                 img->dll_init_phase = 1;
+        }
+
+        for (LIST_ENTRY* le2 = core_ext_drivers.Flink; le2 != &core_ext_drivers; le2 = le2->Flink) {
+            if (le2 == &img->bdle->Link)
+                img->dll_init_phase = 2;
         }
     }
 
@@ -4180,8 +4235,8 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
     if (drivers_dir)
         drivers_dir->Close(drivers_dir);
 
-    /* Pass the phase on to the DLLs the core drivers depend on: 1 = initialized before the core drivers,
-     * 2 = before the core extensions (which we don't separate out), 0 = before the other boot drivers.
+    /* Pass the phase on to the DLLs the core and core extension drivers depend on: 1 = initialized
+     * before the core drivers, 2 = before the core extensions, 0 = before the other boot drivers.
      * Only one bit is set, as the kernel would otherwise call DllInitialize twice. */
     if (build >= WIN11_BUILD_21H2) {
         bool changed;
@@ -4340,7 +4395,7 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
 
     std::visit([&](auto&& b) {
         Status = initialize_loader_block(bs, store, *b, options, path, arc_name, &va, &mappings, &drivers, image_handle,
-                                         version, build, &core_drivers);
+                                         version, build, &core_drivers, &core_ext_drivers);
     }, loader_block);
 
     if (EFI_ERROR(Status)) {
