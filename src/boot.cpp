@@ -4198,6 +4198,28 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
                 goto end;
             }
 
+            /* Windows 11 expects a valid page after each boot driver, in the gap we leave
+             * (MiInitializeBootLoadedDriverPfns looks up its PFN). On amd64 an unmapped page
+             * gets away with it, as PFN 0 is RAM there, but not on arm64. */
+            if (build >= WIN11_BUILD_21H2) {
+                void* extra = allocate_page(bs);
+
+                if (!extra) {
+                    print_string("out of memory\n");
+                    Status = EFI_OUT_OF_RESOURCES;
+                    goto end;
+                }
+
+                memset(extra, 0, EFI_PAGE_SIZE);
+
+                Status = add_mapping(bs, &mappings, (uint8_t*)img->va + (pages * EFI_PAGE_SIZE), extra, 1,
+                                     img->memory_type);
+                if (EFI_ERROR(Status)) {
+                    print_error("add_mapping", Status);
+                    goto end;
+                }
+            }
+
             Status = img->img->GetSections(img->img, &sections, &num_sections);
             if (EFI_ERROR(Status)) {
                 print_error("GetSections", Status);
