@@ -271,6 +271,145 @@ static std::optional<loader_block_variant> find_loader_block(loader_store* store
     return std::nullopt;
 }
 
+static bool parse_arc_partition_name(const char* arc_name, unsigned int arc_name_len, unsigned int* disknum,
+                                     unsigned int* partnum);
+
+/* Find the system partition, which on UEFI means the ESP: we use the ESP on
+ * the same disk as the boot partition. Returns NULL if there isn't one. */
+static block_device* find_system_partition(EFI_BOOT_SERVICES* bs, const char* arc_name) {
+    EFI_GUID esp_guid = { 0xc12a7328, 0xf81f, 0x11d2, { 0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e, 0xc9, 0x3b } };
+    unsigned int disknum, partnum;
+
+    if (!parse_arc_partition_name(arc_name, strlen(arc_name), &disknum, &partnum))
+        return NULL;
+
+    for (auto le = block_devices.Flink; le != &block_devices; le = le->Flink) {
+        auto bd = _CR(le, block_device, list_entry);
+        EFI_DEVICE_PATH_PROTOCOL* dp = bd->device_path;
+        EFI_HANDLE handle;
+
+        if (bd->disk_num != disknum || bd->part_num == 0)
+            continue;
+
+        // the partition driver installs a protocol named after the type GUID on ESPs
+        if (!EFI_ERROR(bs->LocateDevicePath(&esp_guid, &dp, &handle)) && dp->Type == END_DEVICE_PATH_TYPE)
+            return bd;
+    }
+
+    return NULL;
+}
+
+/* Work out the ARC name of the system partition: winload puts it in
+ * ArcHalDeviceName, and Windows (BitLocker in particular) relies on it not
+ * being the boot partition. We fall back to the boot partition itself. */
+static void get_system_partition_arc_name(EFI_BOOT_SERVICES* bs, const char* arc_name, char* out) {
+    block_device* bd = find_system_partition(bs, arc_name);
+    char* p;
+
+    if (!bd) {
+        strcpy(out, arc_name);
+        return;
+    }
+
+    p = stpcpy(out, "multi(0)disk(0)rdisk(");
+    p = dec_to_str(p, bd->disk_num);
+    p = stpcpy(p, ")partition(");
+    p = dec_to_str(p, bd->part_num);
+    stpcpy(p, ")");
+}
+
+static bool parse_guid(const wchar_t* s, EFI_GUID* guid) {
+    static const unsigned int pos[16] = { 1, 3, 5, 7, 10, 12, 15, 17, 20, 22, 25, 27, 29, 31, 33, 35 };
+    uint8_t b[16];
+
+    if (wcslen(s) != 38 || s[0] != '{' || s[9] != '-' || s[14] != '-' || s[19] != '-' || s[24] != '-' || s[37] != '}')
+        return false;
+
+    for (unsigned int i = 0; i < 16; i++) {
+        uint8_t v = 0;
+
+        for (unsigned int j = 0; j < 2; j++) {
+            wchar_t c = s[pos[i] + j];
+
+            v <<= 4;
+
+            if (c >= '0' && c <= '9')
+                v |= c - '0';
+            else if (c >= 'a' && c <= 'f')
+                v |= c - 'a' + 10;
+            else if (c >= 'A' && c <= 'F')
+                v |= c - 'A' + 10;
+            else
+                return false;
+        }
+
+        b[i] = v;
+    }
+
+    guid->Data1 = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) | ((uint32_t)b[2] << 8) | b[3];
+    guid->Data2 = (uint16_t)((b[4] << 8) | b[5]);
+    guid->Data3 = (uint16_t)((b[6] << 8) | b[7]);
+    memcpy(guid->Data4, b + 8, 8);
+
+    return true;
+}
+
+/* The kernel resolves the BCD's {current} alias to the loader block's
+ * BootIdentifier, which winload sets to the GUID of the Windows Boot Loader
+ * object it was started as. BitLocker, among others, opens {current}, so we
+ * use the boot manager's default object from the BCD on the system partition. */
+static void get_boot_identifier(EFI_BOOT_SERVICES* bs, EFI_REGISTRY_PROTOCOL* reg, const char* arc_name, EFI_GUID* id) {
+    EFI_GUID fs_guid = SIMPLE_FILE_SYSTEM_PROTOCOL;
+    block_device* bd = find_system_partition(bs, arc_name);
+    EFI_DEVICE_PATH_PROTOCOL* dp;
+    EFI_HANDLE handle;
+    EFI_FILE_IO_INTERFACE* fs;
+    EFI_FILE_HANDLE root, file;
+    EFI_REGISTRY_HIVE* hive;
+    HKEY rootkey, key;
+    wchar_t value[39];
+    uint32_t length = sizeof(value), type;
+    EFI_STATUS Status;
+
+    memset(id, 0, sizeof(EFI_GUID));
+
+    if (!bd)
+        return;
+
+    dp = bd->device_path;
+
+    if (EFI_ERROR(bs->LocateDevicePath(&fs_guid, &dp, &handle)) ||
+        EFI_ERROR(bs->HandleProtocol(handle, &fs_guid, (void**)&fs)) ||
+        EFI_ERROR(fs->OpenVolume(fs, &root)))
+        return;
+
+    Status = open_file(root, &file, L"EFI\\Microsoft\\Boot\\BCD");
+    root->Close(root);
+
+    if (EFI_ERROR(Status))
+        return;
+
+    Status = reg->OpenHive(file, &hive);
+    file->Close(file);
+
+    if (EFI_ERROR(Status))
+        return;
+
+    // {bootmgr}, BcdBootMgrObject_DefaultObject
+    if (!EFI_ERROR(hive->FindRoot(hive, &rootkey)) &&
+        !EFI_ERROR(hive->FindKey(hive, rootkey, L"Objects\\{9dea862c-5cdd-4e70-acc1-f32b344d4795}\\Elements\\23000003", &key)) &&
+        !EFI_ERROR(hive->QueryValue(hive, key, L"Element", value, &length, &type)) && type == REG_SZ) {
+        value[(sizeof(value) / sizeof(wchar_t)) - 1] = 0;
+
+        if (!parse_guid(value, id))
+            memset(id, 0, sizeof(EFI_GUID));
+    }
+
+    hive->Close(hive);
+}
+
+static EFI_GUID boot_identifier;
+
 template<typename T>
 static EFI_STATUS initialize_loader_block(EFI_BOOT_SERVICES* bs, loader_store* store, T& loader_block, char* options, char* path,
                                           char* arc_name, void** va, LIST_ENTRY* mappings, LIST_ENTRY* drivers, EFI_HANDLE image_handle,
@@ -355,7 +494,7 @@ static EFI_STATUS initialize_loader_block(EFI_BOOT_SERVICES* bs, loader_store* s
     loader_block.ArcBootDeviceName = str;
 
     str = &str[strlen(str) + 1];
-    strcpy(str, arc_name);
+    get_system_partition_arc_name(bs, arc_name, str);
     loader_block.ArcHalDeviceName = str;
 
     str = &str[strlen(str) + 1];
@@ -548,6 +687,9 @@ static EFI_STATUS initialize_extension_block(loader_store* store, T& extblock, u
 
     if constexpr (requires { T::SystemTime; })
         get_system_time(&extblock.SystemTime);
+
+    if constexpr (requires { T::BootIdentifier; })
+        memcpy(&extblock.BootIdentifier, &boot_identifier, sizeof(EFI_GUID));
 
     if constexpr (requires { T::DbgRtcBootTime; })
         extblock.DbgRtcBootTime = 1;
@@ -1454,7 +1596,10 @@ static EFI_STATUS load_drivers(EFI_BOOT_SERVICES* bs, EFI_REGISTRY_HIVE* hive, H
             continue;
         }
 
-        is_fs_driver = !wcsicmp(name, fs_driver);
+        /* As well as the boot volume's filesystem driver, we want fastfat for the
+         * system partition (the ESP), from which the kernel loads the BCD - which
+         * BitLocker needs among others. */
+        is_fs_driver = !wcsicmp(name, fs_driver) || !wcsicmp(name, L"fastfat");
 
         length = sizeof(start);
 
@@ -3890,6 +4035,8 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
         goto end;
     }
 
+    get_boot_identifier(bs, reg, arc_name, &boot_identifier);
+
     std::visit([&](auto&& e) {
         Status = initialize_extension_block(store, *e, version, build, revision);
     }, extension_block);
@@ -3968,8 +4115,19 @@ static EFI_STATUS boot(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, EFI_FILE_
     va = (uint8_t*)va + (page_count(sizeof(loader_store)) * EFI_PAGE_SIZE);
 
     /* Like bootmgr, extend PCR 11 now we're done with BitLocker, so that the TPM
-     * won't unseal its keys again this boot. */
+     * won't unseal its keys again this boot. BitLocker also relies on this event:
+     * when sealing keys it works out the PCRs a boot manager sees from the log
+     * up to its first PCR 11 or 12 event, and fails without one. */
     tpm_cap_bitlocker_pcr(bs);
+
+    // pass on the TPM event log, as winload does - Windows needs it to seal BitLocker keys
+    std::visit([&](auto&& e) {
+        if constexpr (requires { e->BootApplicationPersistentData; }) {
+            Status = tpm_create_wbcl(bs, &mappings, &va, &e->BootApplicationPersistentData);
+            if (EFI_ERROR(Status) && Status != EFI_NOT_FOUND)
+                print_error("tpm_create_wbcl", Status);
+        }
+    }, extension_block);
 
     std::visit([&](auto&& b) {
         Status = generate_images_list(bs, &images, b->LoadOrderListHead, &va, &mappings);

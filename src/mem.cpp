@@ -18,6 +18,7 @@
 #include <stdint.h>
 #include <intrin.h>
 #include "quibble.h"
+#include "tpm.h"
 #include "misc.h"
 #include "x86.h"
 #include "arm64.h"
@@ -1416,6 +1417,9 @@ EFI_STATUS enable_paging(EFI_HANDLE image_handle, EFI_BOOT_SERVICES* bs, LIST_EN
         print_error("ExitBootServices", Status);
         return Status;
     }
+
+    // the firmware measures ExitBootServices, so the TPM log is only complete now
+    tpm_finish_wbcl();
 
 #ifdef DEBUG
     print_string("Enabling paging" ELLIPSIS "\n");

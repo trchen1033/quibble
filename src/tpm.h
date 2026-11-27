@@ -33,3 +33,11 @@ EFI_STATUS tpm_unseal_bitlocker(EFI_BOOT_SERVICES* bs, const uint8_t* blob, size
  * there's no TPM. */
 void tpm_cap_bitlocker_pcr(EFI_BOOT_SERVICES* bs);
 
+/* Pass the TPM event log on to the kernel, adding it to the loader block's
+ * BootApplicationPersistentData list. The pages are mapped at *va, which is
+ * advanced past them. Returns EFI_NOT_FOUND if there's no TPM. */
+EFI_STATUS tpm_create_wbcl(EFI_BOOT_SERVICES* bs, LIST_ENTRY* mappings, void** va, LIST_ENTRY* list);
+
+/* Called after ExitBootServices: add the events the firmware has logged since
+ * tpm_create_wbcl to the log we pass to the kernel. */
+void tpm_finish_wbcl();

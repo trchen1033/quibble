@@ -36,8 +36,10 @@
 
 #include <string.h>
 #include "tpm.h"
+#include "quibble.h"
 #include "crypto.h"
 #include "misc.h"
+#include "x86.h" // page_count
 #include "print.h"
 
 #define TPM_ST_NO_SESSIONS          0x8001
@@ -91,6 +93,16 @@ typedef struct {
 
 #pragma pack(pop)
 
+#define EFI_TCG2_EVENT_LOG_FORMAT_TCG_2     0x00000002
+#define EFI_TCG2_BOOT_HASH_ALG_SHA256       0x00000002
+
+typedef EFI_STATUS (EFIAPI* EFI_TCG2_GET_EVENT_LOG)(EFI_TCG2_PROTOCOL* This, UINT32 EventLogFormat,
+                                                    EFI_PHYSICAL_ADDRESS* EventLogLocation,
+                                                    EFI_PHYSICAL_ADDRESS* EventLogLastEntry,
+                                                    BOOLEAN* EventLogTruncated);
+
+typedef EFI_STATUS (EFIAPI* EFI_TCG2_GET_ACTIVE_PCR_BANKS)(EFI_TCG2_PROTOCOL* This, UINT32* ActivePcrBanks);
+
 typedef EFI_STATUS (EFIAPI* EFI_TCG2_HASH_LOG_EXTEND_EVENT)(EFI_TCG2_PROTOCOL* This, UINT64 Flags,
                                                             EFI_PHYSICAL_ADDRESS DataToHash, UINT64 DataToHashLen,
                                                             EFI_TCG2_EVENT* EfiTcgEvent);
@@ -101,10 +113,10 @@ typedef EFI_STATUS (EFIAPI* EFI_TCG2_SUBMIT_COMMAND)(EFI_TCG2_PROTOCOL* This, UI
 
 struct _EFI_TCG2_PROTOCOL {
     void* GetCapability;
-    void* GetEventLog;
+    EFI_TCG2_GET_EVENT_LOG GetEventLog;
     EFI_TCG2_HASH_LOG_EXTEND_EVENT HashLogExtendEvent;
     EFI_TCG2_SUBMIT_COMMAND SubmitCommand;
-    void* GetActivePcrBanks;
+    EFI_TCG2_GET_ACTIVE_PCR_BANKS GetActivePcrBanks;
     void* SetActivePcrBanks;
     void* GetResultOfSetActivePcrBanks;
 };
@@ -465,4 +477,288 @@ void tpm_cap_bitlocker_pcr(EFI_BOOT_SERVICES* bs) {
     Status = tcg2->HashLogExtendEvent(tcg2, 0, (EFI_PHYSICAL_ADDRESS)(uintptr_t)ev.Event, sizeof(ev.Event), &ev);
     if (EFI_ERROR(Status))
         print_error("HashLogExtendEvent", Status);
+}
+
+/* The measured boot log goes to the kernel as "boot application persistent
+ * data", which it copies into the registry (the WBCL value under
+ * HKLM\SYSTEM\CurrentControlSet\Control\IntegrityServices), where the TPM
+ * driver and BitLocker find it. Each item of persistent data is a record
+ * with a header, and a node in the loader block's BootApplicationPersistentData
+ * list points to it. The format of both, and of the WBCL data, was worked out
+ * from winload.efi (BlpPdSaveData, SipPackageWbclLog) and ntoskrnl.exe
+ * (BapdpRegisterWbclData). */
+
+#pragma pack(push,1)
+
+typedef struct {
+    LIST_ENTRY list_entry;
+    void* record;
+    uint32_t size;          // of the record, including its header
+} bapd_node;
+
+typedef struct {
+    EFI_GUID owner;
+    EFI_GUID type;
+    uint32_t version;       // 1, or 2 if a timestamp follows
+    uint32_t data_size;
+    uint32_t data_offset;   // from the start of the record
+} bapd_record;
+
+static_assert(sizeof(bapd_record) == 0x2c, "bapd_record has incorrect size.");
+
+// follows the log in the WBCL data
+typedef struct {
+    uint32_t size;
+    uint32_t version;
+    uint64_t event_count;
+    uint64_t boot_count;
+    uint64_t counter_id;
+    uint8_t tpm_info_valid;
+    uint8_t padding[3];
+    uint32_t digest_alg_id;
+    uint32_t active_pcr_banks;
+    uint32_t log_format;
+} wbcl_info;
+
+static_assert(sizeof(wbcl_info) == 0x30, "wbcl_info has incorrect size.");
+
+#pragma pack(pop)
+
+// what the kernel looks for: the "static root of trust" log, as opposed to DRTM
+static const EFI_GUID wbcl_guid = { 0xb639d9dd, 0x6272, 0x471c, { 0xb1, 0xb2, 0x59, 0x34, 0x10, 0x48, 0xe0, 0x2f } };
+
+#define MAX_EVENT_LOG_SIZE 0x100000
+
+// room for the events the firmware logs after we copy the log, i.e. ExitBootServices
+#define WBCL_SLACK 0x2000
+
+typedef struct {
+    uint64_t version;
+    uint64_t number_of_events;
+    uint8_t events[];
+} final_events_table;
+
+static const EFI_GUID final_events_guid = { 0x1e2ed096, 0x30e2, 0x4254, { 0xbd, 0x89, 0x86, 0x3b, 0xbe, 0xf8, 0x23, 0x25 } };
+
+// what tpm_finish_wbcl needs
+static struct {
+    bapd_node* node;
+    bapd_record* rec;
+    uint8_t* data;
+    size_t capacity;            // for the log and the information after it
+    const final_events_table* final_events;
+    uint32_t active_pcr_banks;
+    unsigned int num_algs;
+    uint16_t digest_sizes[8][2];
+} wbcl;
+
+/* Get the digest sizes from the start of a crypto-agile event log: an old-style
+ * event holding the Spec ID event. Returns the size of that first event, or 0
+ * if it doesn't make sense. */
+static size_t parse_spec_id_event(const uint8_t* log) {
+    uint32_t spec_size = *(uint32_t*)(log + 28);
+
+    if (spec_size < 28 || spec_size > 0x1000)
+        return 0;
+
+    wbcl.num_algs = *(uint32_t*)(log + 32 + 24);
+    if (wbcl.num_algs == 0 || wbcl.num_algs > 8 || 28 + (wbcl.num_algs * 4) > spec_size)
+        return 0;
+
+    for (unsigned int i = 0; i < wbcl.num_algs; i++) {
+        wbcl.digest_sizes[i][0] = *(uint16_t*)(log + 32 + 28 + (i * 4));
+        wbcl.digest_sizes[i][1] = *(uint16_t*)(log + 32 + 30 + (i * 4));
+    }
+
+    return 32 + spec_size;
+}
+
+// the size of a crypto-agile event, or 0 if it doesn't make sense
+static size_t event2_size(const uint8_t* ev) {
+    uint32_t count = *(uint32_t*)(ev + 8);
+    const uint8_t* p = ev + 12;
+
+    if (count > wbcl.num_algs)
+        return 0;
+
+    for (unsigned int i = 0; i < count; i++) {
+        uint16_t alg = *(uint16_t*)p;
+        unsigned int j;
+
+        for (j = 0; j < wbcl.num_algs; j++) {
+            if (wbcl.digest_sizes[j][0] == alg)
+                break;
+        }
+
+        if (j == wbcl.num_algs)
+            return 0;
+
+        p += 2 + wbcl.digest_sizes[j][1];
+    }
+
+    p += 4 + *(uint32_t*)p;
+
+    if (p - ev > MAX_EVENT_LOG_SIZE)
+        return 0;
+
+    return p - ev;
+}
+
+// the size of an event log, given where the last entry is; 0 if it doesn't make sense
+static size_t event_log_size(const uint8_t* log, const uint8_t* last) {
+    size_t off;
+
+    if (last < log || last - log > MAX_EVENT_LOG_SIZE)
+        return 0;
+
+    off = parse_spec_id_event(log);
+    if (off == 0)
+        return 0;
+
+    if (last == log)
+        return off;
+
+    while (log + off < last) {
+        size_t size = event2_size(log + off);
+
+        if (size == 0)
+            return 0;
+
+        off += size;
+    }
+
+    if (log + off != last)
+        return 0;
+
+    off += event2_size(last);
+
+    return off > MAX_EVENT_LOG_SIZE ? 0 : off;
+}
+
+static void set_wbcl_info(size_t log_size) {
+    auto info = (wbcl_info*)(wbcl.data + sizeof(uint32_t) + log_size);
+    wbcl_info tmp;
+
+    memset(&tmp, 0, sizeof(tmp));
+    tmp.size = sizeof(wbcl_info);
+    tmp.version = 2;
+    tmp.tpm_info_valid = 1;
+    tmp.digest_alg_id = wbcl.active_pcr_banks & EFI_TCG2_BOOT_HASH_ALG_SHA256 ? TPM_ALG_SHA256 : 0x0004; // TPM_ALG_SHA1
+    tmp.active_pcr_banks = wbcl.active_pcr_banks;
+    tmp.log_format = EFI_TCG2_EVENT_LOG_FORMAT_TCG_2;
+
+    memcpy(info, &tmp, sizeof(tmp));
+
+    *(uint32_t*)wbcl.data = (uint32_t)log_size;
+}
+
+EFI_STATUS tpm_create_wbcl(EFI_BOOT_SERVICES* bs, LIST_ENTRY* mappings, void** va, LIST_ENTRY* list) {
+    EFI_GUID guid = tcg2_guid;
+    EFI_TCG2_PROTOCOL* tcg2;
+    EFI_PHYSICAL_ADDRESS log_addr, last_addr, addr;
+    BOOLEAN truncated;
+    UINT32 banks = 0;
+    size_t log_size, size;
+    EFI_STATUS Status;
+    bapd_node* node;
+    bapd_record* rec;
+    unsigned int pages;
+
+    if (EFI_ERROR(bs->LocateProtocol(&guid, nullptr, (void**)&tcg2)))
+        return EFI_NOT_FOUND;
+
+    /* After this, the firmware also logs events in the final events table,
+     * from which tpm_finish_wbcl picks up the ones from ExitBootServices. */
+    Status = tcg2->GetEventLog(tcg2, EFI_TCG2_EVENT_LOG_FORMAT_TCG_2, &log_addr, &last_addr, &truncated);
+    if (EFI_ERROR(Status))
+        return Status;
+
+    if (log_addr == 0)
+        return EFI_NOT_FOUND;
+
+    log_size = event_log_size((uint8_t*)(uintptr_t)log_addr, (uint8_t*)(uintptr_t)last_addr);
+    if (log_size == 0) {
+        print_string("Could not parse the TPM event log.\n");
+        return EFI_VOLUME_CORRUPTED;
+    }
+
+    tcg2->GetActivePcrBanks(tcg2, &banks);
+    wbcl.active_pcr_banks = banks;
+
+    size = sizeof(bapd_node) + sizeof(bapd_record) + sizeof(uint32_t) + log_size + WBCL_SLACK + sizeof(wbcl_info);
+    pages = page_count(size);
+
+    Status = bs->AllocatePages(AllocateAnyPages, EfiLoaderData, pages, &addr);
+    if (EFI_ERROR(Status))
+        return Status;
+
+    memset((void*)(uintptr_t)addr, 0, pages * EFI_PAGE_SIZE);
+
+    node = (bapd_node*)(uintptr_t)addr;
+    rec = (bapd_record*)(node + 1);
+
+    wbcl.data = (uint8_t*)(rec + 1);
+    wbcl.capacity = (pages * EFI_PAGE_SIZE) - (wbcl.data - (uint8_t*)node) - sizeof(uint32_t);
+
+    // the data: the size of the log, the log, then information about it
+    memcpy(wbcl.data + sizeof(uint32_t), (void*)(uintptr_t)log_addr, log_size);
+    set_wbcl_info(log_size);
+
+    rec->type = wbcl_guid;
+    rec->version = 1;
+    rec->data_size = (uint32_t)(sizeof(uint32_t) + log_size + sizeof(wbcl_info));
+    rec->data_offset = sizeof(bapd_record);
+
+    // the node points to the record by its kernel address
+    node->record = (uint8_t*)*va + ((uint8_t*)rec - (uint8_t*)node);
+    node->size = sizeof(bapd_record) + rec->data_size;
+
+    Status = add_mapping(bs, mappings, *va, (void*)(uintptr_t)addr, pages, LoaderSystemBlock);
+    if (EFI_ERROR(Status)) {
+        bs->FreePages(addr, pages);
+        wbcl.data = nullptr;
+        return Status;
+    }
+
+    *va = (uint8_t*)*va + (pages * EFI_PAGE_SIZE);
+
+    InsertTailList(list, &node->list_entry);
+
+    wbcl.node = node;
+    wbcl.rec = rec;
+
+    for (unsigned int i = 0; i < systable->NumberOfTableEntries; i++) {
+        if (!memcmp(&systable->ConfigurationTable[i].VendorGuid, &final_events_guid, sizeof(EFI_GUID))) {
+            wbcl.final_events = (const final_events_table*)systable->ConfigurationTable[i].VendorTable;
+            break;
+        }
+    }
+
+    return EFI_SUCCESS;
+}
+
+void tpm_finish_wbcl() {
+    size_t log_size, off = 0;
+
+    if (!wbcl.data || !wbcl.final_events)
+        return;
+
+    log_size = *(uint32_t*)wbcl.data;
+
+    for (uint64_t i = 0; i < wbcl.final_events->number_of_events; i++) {
+        const uint8_t* ev = wbcl.final_events->events + off;
+        size_t size = event2_size(ev);
+
+        if (size == 0 || log_size + size + sizeof(wbcl_info) > wbcl.capacity)
+            break;
+
+        memcpy(wbcl.data + sizeof(uint32_t) + log_size, ev, size);
+        log_size += size;
+        off += size;
+    }
+
+    set_wbcl_info(log_size);
+
+    wbcl.rec->data_size = (uint32_t)(sizeof(uint32_t) + log_size + sizeof(wbcl_info));
+    wbcl.node->size = sizeof(bapd_record) + wbcl.rec->data_size;
 }
