@@ -26,6 +26,7 @@
 #include "quibble.h"
 #include "funcoverride.h"
 #include "reg.h"
+#include "crypto.h"
 #include "peload.h"
 #include "misc.h"
 #include "win.h"
@@ -2174,53 +2175,77 @@ static EFI_STATUS load_errata_inf(EFI_BOOT_SERVICES* bs, EFI_REGISTRY_HIVE* hive
     return Status;
 }
 
-/* Get string number idx of the SMBIOS structure at hdr. */
+/* Get string number idx of the SMBIOS structure at hdr, or nullptr if there isn't one. */
 static const char* smbios_string(const uint8_t* hdr, uint8_t idx) {
     const char* str = (const char*)hdr + hdr[1];
 
     if (idx == 0)
-        return "";
+        return nullptr;
 
     while (--idx > 0) {
         if (*str == 0)
-            return "";
+            return nullptr;
 
         str += strlen(str) + 1;
     }
 
-    return str;
+    return *str ? str : nullptr;
 }
 
-/* Find the SMBIOS BIOS information structure (type 0). */
-static const uint8_t* find_smbios_bios_info() {
+static const uint8_t* find_smbios_table(size_t* table_len) {
     EFI_GUID smbios3_guid = { 0xf2fd1544, 0x9794, 0x4a2c, { 0x99, 0x2e, 0xe5, 0xbb, 0xcf, 0x20, 0xe3, 0x94 } };
     EFI_GUID smbios_guid = { 0xeb9d2d31, 0x2d88, 0x11d3, { 0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d } };
     const uint8_t* table = nullptr;
-    size_t table_len = 0;
 
     for (unsigned int i = 0; i < systable->NumberOfTableEntries; i++) {
         const uint8_t* ep = (const uint8_t*)systable->ConfigurationTable[i].VendorTable;
 
         if (!memcmp(&systable->ConfigurationTable[i].VendorGuid, &smbios3_guid, sizeof(EFI_GUID)) &&
             !memcmp(ep, "_SM3_", 5)) {
-            table = (const uint8_t*)(uintptr_t)*(uint64_t*)(ep + 0x10);
-            table_len = *(uint32_t*)(ep + 0xc);
-            break;
+            *table_len = *(uint32_t*)(ep + 0xc);
+            return (const uint8_t*)(uintptr_t)*(uint64_t*)(ep + 0x10);
         } else if (!memcmp(&systable->ConfigurationTable[i].VendorGuid, &smbios_guid, sizeof(EFI_GUID)) &&
                    !memcmp(ep, "_SM_", 4)) {
+            *table_len = *(uint16_t*)(ep + 0x16);
             table = (const uint8_t*)(uintptr_t)*(uint32_t*)(ep + 0x18);
-            table_len = *(uint16_t*)(ep + 0x16);
         }
     }
 
+    return table;
+}
+
+/* Work out the GUID of this machine's HardwareConfig subkey as winload does (OslpGetHardwareConfigurationId):
+ * the first 16 bytes of the SHA-1 of the SMBIOS strings that don't change with a firmware update. */
+static bool get_hardware_config_id(EFI_GUID* id) {
+    // offsets of the string indices used, for SMBIOS types 0 to 4
+    static const uint8_t fields[5][6] = {
+        { 0x4 }, // BIOS: vendor
+        { 0x4, 0x5, 0x7, 0x19, 0x1a }, // system: manufacturer, product, serial number, SKU, family
+        { 0x4, 0x5, 0x7 }, // baseboard: manufacturer, product, serial number
+        { 0x4, 0x7 }, // chassis: manufacturer, serial number
+        { 0x4, 0x7, 0x10 } // processor: socket, manufacturer, version
+    };
+    size_t table_len;
+    const uint8_t* table = find_smbios_table(&table_len);
+    sha1_ctx ctx;
+    uint8_t digest[SHA1_DIGEST_SIZE];
+
     if (!table)
-        return nullptr;
+        return false;
+
+    sha1_init(&ctx);
 
     for (const uint8_t* hdr = table; hdr + 4 <= table + table_len; ) {
         const uint8_t* end;
 
-        if (hdr[0] == 0)
-            return hdr;
+        if (hdr[0] < 5) {
+            for (unsigned int i = 0; i < sizeof(fields[0]) && fields[hdr[0]][i] != 0; i++) {
+                const char* str = smbios_string(hdr, hdr[fields[hdr[0]][i]]);
+
+                if (str)
+                    sha1_update(&ctx, str, strlen(str));
+            }
+        }
 
         if (hdr[0] == 127) // end of table
             break;
@@ -2234,54 +2259,35 @@ static const uint8_t* find_smbios_bios_info() {
         hdr = end + 2;
     }
 
-    return nullptr;
-}
+    sha1_final(&ctx, digest);
+    memcpy(id, digest, sizeof(EFI_GUID));
 
-static bool reg_string_matches(EFI_REGISTRY_HIVE* hive, HKEY key, const wchar_t* name, const char* s) {
-    wchar_t value[256];
-    uint32_t length = sizeof(value), type;
-    unsigned int i;
-
-    if (EFI_ERROR(hive->QueryValue(hive, key, name, value, &length, &type)) || type != REG_SZ)
-        return false;
-
-    for (i = 0; i < length / sizeof(wchar_t) && value[i] != 0; i++) {
-        if (s[i] == 0 || value[i] != (wchar_t)(uint8_t)s[i])
-            return false;
-    }
-
-    return s[i] == 0;
+    return true;
 }
 
 /* Windows keeps a HardwareConfig subkey for each machine it has booted on, which decides e.g.
- * which StartOverride value applies. Find the one for this machine by its BIOS details, like
- * winload does, and return its Id - or -1 if there isn't one. */
+ * which StartOverride value applies. Return the Id of the one for this machine, or -1 if there
+ * isn't one. */
 static int32_t find_hardware_config(EFI_REGISTRY_HIVE* hive, HKEY hwconfig_key) {
-    const uint8_t* bios = find_smbios_bios_info();
-
-    if (!bios)
+    if (!get_hardware_config_id(&hardware_config_id))
         return -1;
 
     for (unsigned int i = 0; ; i++) {
         wchar_t name[64];
+        EFI_GUID guid;
         HKEY key;
         uint32_t id, length = sizeof(id), type;
 
         if (EFI_ERROR(hive->EnumKeys(hive, hwconfig_key, i, name, sizeof(name) / sizeof(wchar_t))))
             break;
 
+        if (!parse_guid(name, &guid) || memcmp(&guid, &hardware_config_id, sizeof(EFI_GUID)))
+            continue;
+
         if (EFI_ERROR(hive->FindKey(hive, hwconfig_key, name, &key)))
             continue;
 
-        if (!reg_string_matches(hive, key, L"BIOSVendor", smbios_string(bios, bios[4])) ||
-            !reg_string_matches(hive, key, L"BIOSVersion", smbios_string(bios, bios[5])) ||
-            !reg_string_matches(hive, key, L"BIOSReleaseDate", smbios_string(bios, bios[8])))
-            continue;
-
         if (EFI_ERROR(hive->QueryValue(hive, key, L"Id", &id, &length, &type)) || type != REG_DWORD)
-            continue;
-
-        if (!parse_guid(name, &hardware_config_id))
             continue;
 
         return (int32_t)id;
@@ -2381,6 +2387,18 @@ static EFI_STATUS load_registry(EFI_BOOT_SERVICES* bs, EFI_FILE_HANDLE system32,
         length = sizeof(hwconfig);
 
         hwconfig = find_hardware_config(hive, key);
+
+        {
+            char s[100], *p;
+
+            p = stpcpy(s, "Hardware configuration ");
+            p = hex_to_str(p, hardware_config_id.Data1);
+            p = stpcpy(p, ", Id ");
+            p = hex_to_str(p, (uint32_t)hwconfig);
+            p = stpcpy(p, ".\n");
+
+            print_string(s);
+        }
 
         // FIXME - looks like we should be creating a random GUID if no BIOS match
 
